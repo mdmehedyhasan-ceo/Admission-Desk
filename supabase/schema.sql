@@ -14,29 +14,10 @@
 
 create extension if not exists "pgcrypto";
 
--- ---------------------------------------------------------------------------
--- Helpers (SECURITY DEFINER: they bypass RLS, so no recursion)
--- ---------------------------------------------------------------------------
-create or replace function public.my_role()
-returns text language sql stable security definer set search_path = public as $$
-  select role from public.profiles where id = auth.uid();
-$$;
-
-create or replace function public.is_super_admin()
-returns boolean language sql stable security definer set search_path = public as $$
-  select coalesce(public.my_role() = 'super_admin', false);
-$$;
-
-create or replace function public.is_coordinator()
-returns boolean language sql stable security definer set search_path = public as $$
-  select coalesce(public.my_role() in ('super_admin', 'coordinator'), false);
-$$;
-
-create or replace function public.is_admin()
-returns boolean language sql stable security definer set search_path = public as $$
-  select coalesce(public.my_role() in ('super_admin', 'coordinator'), false);
-$$;
-
+-- NOTE: the role helpers (my_role, is_super_admin, is_coordinator, is_admin)
+-- are defined AFTER the profiles table below. PostgreSQL validates the body
+-- of a LANGUAGE sql function when it is created, so defining them before the
+-- table exists fails with "relation public.profiles does not exist".
 create or replace function public.set_updated_at()
 returns trigger language plpgsql as $$
 begin
@@ -65,6 +46,29 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 alter table public.profiles enable row level security;
+
+-- ---------------------------------------------------------------------------
+-- Helpers (SECURITY DEFINER: they bypass RLS, so no recursion)
+-- ---------------------------------------------------------------------------
+create or replace function public.my_role()
+returns text language sql stable security definer set search_path = public as $$
+  select role from public.profiles where id = auth.uid();
+$$;
+
+create or replace function public.is_super_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(public.my_role() = 'super_admin', false);
+$$;
+
+create or replace function public.is_coordinator()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(public.my_role() in ('super_admin', 'coordinator'), false);
+$$;
+
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(public.my_role() in ('super_admin', 'coordinator'), false);
+$$;
 
 create policy "profiles: self or coordinator can read"
   on public.profiles for select to authenticated
