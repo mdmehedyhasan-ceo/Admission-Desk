@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Image from "next/image";
+import { LOGO_DATA_URI } from "@/lib/brand";
 
 export const metadata: Metadata = {
   title: "Admission Desk — লগইন",
@@ -14,13 +14,12 @@ export default function AuthLayout({
     <div className="min-h-screen bg-su-purple flex flex-col">
       <header className="px-5 pt-10 pb-6 text-white text-center">
         <div className="w-24 h-24 mx-auto rounded-full bg-white p-1 shadow-lg">
-          <Image
-            src="/logo.png"
+          <img
+            src={LOGO_DATA_URI}
             alt="Admission Desk logo"
             width={96}
             height={96}
             className="rounded-full"
-            priority
           />
         </div>
         <h1 className="text-2xl font-bold mt-3">Admission Desk</h1>

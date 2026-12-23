@@ -1,8 +1,8 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { LOGO_DATA_URI } from "@/lib/brand";
 import type { Role } from "@/lib/types";
 
 export interface NavItem {
@@ -98,8 +98,8 @@ export default function ShellNav({
       <aside className="hidden lg:flex w-60 shrink-0 flex-col bg-su-purple text-white sticky top-0 h-screen">
         <Link href="/home" className="flex items-center gap-3 px-5 py-5">
           <span className="w-11 h-11 shrink-0 rounded-full bg-white p-0.5">
-            <Image
-              src="/logo.png"
+            <img
+              src={LOGO_DATA_URI}
               alt="Admission Desk logo"
               width={44}
               height={44}
@@ -164,8 +164,8 @@ export default function ShellNav({
         {/* Sticky app bar (phones) */}
         <header className="sticky top-0 z-40 flex items-center gap-3 bg-su-purple text-white px-4 py-3 shadow lg:hidden">
           <span className="w-9 h-9 shrink-0 rounded-full bg-white p-0.5">
-            <Image
-              src="/logo.png"
+            <img
+              src={LOGO_DATA_URI}
               alt="Admission Desk logo"
               width={36}
               height={36}

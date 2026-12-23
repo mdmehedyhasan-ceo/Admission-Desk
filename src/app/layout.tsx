@@ -1,12 +1,13 @@
 import type { Metadata, Viewport } from "next";
+import { FAVICON_DATA_URI, LOGO_DATA_URI } from "@/lib/brand";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Admission Desk — Sonargaon University",
   description: "ভর্তি লিড, ফলো-আপ, ভিজিট, সিট বুকিং ও ভর্তি — অ্যাডমিশন অফিসের CRM",
   icons: {
-    icon: "/favicon.ico",
-    apple: "/logo.png",
+    icon: FAVICON_DATA_URI,
+    apple: LOGO_DATA_URI,
   },
 };
 
