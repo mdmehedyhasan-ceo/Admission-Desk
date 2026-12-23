@@ -2,15 +2,8 @@
 
 import { useActionState, useState } from "react";
 import { register, type ActionResult } from "./actions";
-import HumanChallenge from "@/components/HumanChallenge";
 
-export default function RegisterForm({
-  challengeId,
-  question,
-}: {
-  challengeId: string;
-  question: string;
-}) {
+export default function RegisterForm() {
   const [state, formAction, pending] = useActionState<ActionResult, FormData>(
     register,
     { ok: false }
@@ -117,8 +110,6 @@ export default function RegisterForm({
             aria-hidden="true"
             className="hidden"
           />
-
-          <HumanChallenge challengeId={challengeId} question={question} />
 
           <button
             type="submit"

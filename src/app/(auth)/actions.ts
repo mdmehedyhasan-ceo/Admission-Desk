@@ -11,27 +11,11 @@ export interface ActionResult {
   message?: string;
 }
 
-async function verifyChallenge(formData: FormData): Promise<string | null> {
-  const supabase = await createServerSupabase();
-  const challengeId = String(formData.get("challenge_id") ?? "");
-  const answer = Number(formData.get("challenge_answer"));
-  if (!challengeId || Number.isNaN(answer)) return "মানুষ যাচাইয়ের উত্তর দিন।";
-  const { data } = await supabase.rpc("verify_human_challenge", {
-    p_id: challengeId,
-    p_answer: answer,
-  });
-  if (data !== true) return "মানুষ যাচাইয়ের উত্তর ভুল হয়েছে — আবার চেষ্টা করুন।";
-  return null;
-}
-
 /** Login with email or mobile + password. No OTP. */
 export async function login(
   _prevState: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const challengeError = await verifyChallenge(formData);
-  if (challengeError) return { ok: false, error: challengeError };
-
   const identifierRaw = String(formData.get("identifier") ?? "").trim();
   const password = String(formData.get("password") ?? "");
   if (!identifierRaw || !password) {
@@ -103,9 +87,6 @@ export async function register(
   if (String(formData.get("website") ?? "").trim() !== "") {
     return { ok: false, error: "রেজিস্ট্রেশন সম্পন্ন হয়নি। আবার চেষ্টা করুন।" };
   }
-
-  const challengeError = await verifyChallenge(formData);
-  if (challengeError) return { ok: false, error: challengeError };
 
   const fullName = String(formData.get("full_name") ?? "").trim();
   const mobile = normaliseMobile(String(formData.get("mobile") ?? ""));

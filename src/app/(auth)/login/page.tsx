@@ -1,4 +1,3 @@
-import { createServerSupabase } from "@/lib/supabase/server";
 import LoginForm from "../LoginForm";
 
 export const dynamic = "force-dynamic";
@@ -15,15 +14,8 @@ export default async function LoginPage({
   searchParams: Promise<{ error?: string }>;
 }) {
   const params = await searchParams;
-  const supabase = await createServerSupabase();
-  const { data } = await supabase.rpc("create_human_challenge");
-  const challenge = Array.isArray(data) ? data[0] : data;
 
   return (
-    <LoginForm
-      challengeId={challenge?.challenge_id ?? ""}
-      question={challenge?.question ?? "২ + ৩ = ?"}
-      urlError={params.error ? URL_ERRORS[params.error] : undefined}
-    />
+    <LoginForm urlError={params.error ? URL_ERRORS[params.error] : undefined} />
   );
 }

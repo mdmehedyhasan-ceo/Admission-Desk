@@ -3,19 +3,10 @@
 import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { login, type ActionResult } from "./actions";
-import HumanChallenge from "@/components/HumanChallenge";
 
 const REMEMBER_KEY = "admission_desk_remember_login";
 
-export default function LoginForm({
-  challengeId,
-  question,
-  urlError,
-}: {
-  challengeId: string;
-  question: string;
-  urlError?: string;
-}) {
+export default function LoginForm({ urlError }: { urlError?: string }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState<ActionResult, FormData>(
     login,
@@ -127,8 +118,6 @@ export default function LoginForm({
           </span>
         </span>
       </label>
-
-      <HumanChallenge challengeId={challengeId} question={question} />
 
       <button
         type="submit"
