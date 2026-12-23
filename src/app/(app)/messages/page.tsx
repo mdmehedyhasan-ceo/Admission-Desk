@@ -1,0 +1,92 @@
+import Link from "next/link";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { requireUser } from "@/lib/auth";
+import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
+import { formatDateTimeBn } from "@/lib/format";
+import { createConversation } from "../assets/actions";
+
+export const dynamic = "force-dynamic";
+
+export default async function MessagesPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
+  await requireUser();
+  const params = await searchParams;
+  const kind = params.kind ?? "";
+  const supabase = await createServerSupabase();
+
+  let query = supabase
+    .from("conversations")
+    .select("*")
+    .order("last_at", { ascending: false, nullsFirst: false })
+    .limit(100);
+  if (kind) query = query.eq("kind", kind);
+  const { data: convs } = await query;
+
+  return (
+    <div className="space-y-4">
+      <PageTitle title="মেসেজ" subtitle="প্রাইভেট, গ্রুপ ও চ্যানেল — v1-এ রিয়েল-টাইম নেই, পাতা রিফ্রেশ করে নতুন বার্তা দেখুন" />
+
+      <Card>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/messages" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!kind ? "bg-su-purple text-white" : "bg-slate-100"}`}>সব</Link>
+          {["private", "group", "channel"].map((k) => (
+            <Link
+              key={k}
+              href={`/messages?kind=${k}`}
+              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${kind === k ? "bg-su-purple text-white" : "bg-slate-100"}`}
+            >
+              {k === "private" ? "প্রাইভেট" : k === "group" ? "গ্রুপ" : "চ্যানেল"}
+            </Link>
+          ))}
+        </div>
+      </Card>
+
+      <Card>
+        <h2 className="font-bold mb-3">নতুন কথোপকথন</h2>
+        <form action={createConversation} className="flex flex-wrap gap-2 items-end">
+          <div className="flex-1 min-w-48">
+            <label className={labelCls} htmlFor="name">নাম *</label>
+            <input id="name" name="name" required placeholder="ব্যক্তি / গ্রুপ / চ্যানেলের নাম" className={inputCls} />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="kind">ধরন</label>
+            <select id="kind" name="kind" className={inputCls}>
+              <option value="private">প্রাইভেট</option>
+              <option value="group">গ্রুপ</option>
+              <option value="channel">চ্যানেল</option>
+            </select>
+          </div>
+          <button type="submit" className={btnPrimary}>তৈরি করুন</button>
+        </form>
+      </Card>
+
+      {(convs ?? []).length === 0 ? (
+        <Card><EmptyState text="কোনো কথোপকথন নেই।" /></Card>
+      ) : (
+        <div className="space-y-2">
+          {(convs ?? []).map((c) => (
+            <Link key={c.id} href={`/messages/${c.id}`}>
+              <Card className="hover:shadow-md transition-shadow">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold truncate">{c.name}</p>
+                    <p className="text-sm text-slate-600 truncate">{c.last_message || "কোনো বার্তা নেই"}</p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <Badge tone={c.kind === "private" ? "blue" : c.kind === "group" ? "purple" : "slate"}>
+                      {c.kind === "private" ? "প্রাইভেট" : c.kind === "group" ? "গ্রুপ" : "চ্যানেল"}
+                    </Badge>
+                    {c.last_at && <span className="text-xs text-slate-500">{formatDateTimeBn(c.last_at)}</span>}
+                  </div>
+                </div>
+              </Card>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

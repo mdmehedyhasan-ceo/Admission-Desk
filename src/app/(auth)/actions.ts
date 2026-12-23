@@ -1,0 +1,178 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { isValidMobile, isValidPassword, normaliseMobile } from "@/lib/format";
+
+export interface ActionResult {
+  ok: boolean;
+  error?: string;
+  recoveryCode?: string;
+  message?: string;
+}
+
+async function verifyChallenge(formData: FormData): Promise<string | null> {
+  const supabase = await createServerSupabase();
+  const challengeId = String(formData.get("challenge_id") ?? "");
+  const answer = Number(formData.get("challenge_answer"));
+  if (!challengeId || Number.isNaN(answer)) return "মানুষ যাচাইয়ের উত্তর দিন।";
+  const { data } = await supabase.rpc("verify_human_challenge", {
+    p_id: challengeId,
+    p_answer: answer,
+  });
+  if (data !== true) return "মানুষ যাচাইয়ের উত্তর ভুল হয়েছে — আবার চেষ্টা করুন।";
+  return null;
+}
+
+/** Login with email or mobile + password. No OTP. */
+export async function login(
+  _prevState: ActionResult,
+  formData: FormData
+): Promise<ActionResult> {
+  const challengeError = await verifyChallenge(formData);
+  if (challengeError) return { ok: false, error: challengeError };
+
+  const identifierRaw = String(formData.get("identifier") ?? "").trim();
+  const password = String(formData.get("password") ?? "");
+  if (!identifierRaw || !password) {
+    return { ok: false, error: "ইমেইল/মোবাইল ও পাসওয়ার্ড দিন।" };
+  }
+
+  const supabase = await createServerSupabase();
+  const identifier = identifierRaw.toLowerCase();
+
+  // 15-minute lock after repeated wrong passwords.
+  const { data: lockedUntil } = await supabase.rpc("check_login_lock", {
+    p_identifier: identifier,
+  });
+  if (lockedUntil) {
+    return {
+      ok: false,
+      error: "বারবার ভুল পাসওয়ার্ড দেওয়ায় অ্যাকাউন্ট ১৫ মিনিটের জন্য লক আছে। একটু পরে চেষ্টা করুন।",
+    };
+  }
+
+  // Mobile login: resolve the email first.
+  let email = identifier;
+  if (/^01[3-9]/.test(normaliseMobile(identifierRaw)) || /^\+?8801/.test(identifierRaw)) {
+    const mobile = normaliseMobile(identifierRaw);
+    const { data: resolved } = await supabase.rpc("email_for_mobile", {
+      p_mobile: mobile,
+    });
+    if (!resolved) {
+      await supabase.rpc("record_failed_login", { p_identifier: identifier });
+      return { ok: false, error: "এই মোবাইল নম্বরে কোনো অ্যাকাউন্ট নেই।" };
+    }
+    email = resolved as string;
+  }
+
+  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) {
+    await supabase.rpc("record_failed_login", { p_identifier: identifier });
+    return { ok: false, error: "ইমেইল/মোবাইল বা পাসওয়ার্ড ভুল।" };
+  }
+
+  await supabase.rpc("reset_login_attempts", { p_identifier: identifier });
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("approved")
+    .eq("email", email)
+    .single();
+  if (!profile) {
+    await supabase.auth.signOut();
+    return { ok: false, error: "প্রোফাইল পাওয়া যায়নি — Coordinator-এর সাথে যোগাযোগ করুন।" };
+  }
+  if (!profile.approved) {
+    await supabase.auth.signOut();
+    return {
+      ok: false,
+      error: "আপনার রেজিস্ট্রেশন এখনো অনুমোদন হয়নি। Super Admin বা Coordinator অনুমোদন দিলে লগইন হবে।",
+    };
+  }
+
+  return { ok: true };
+}
+
+/** Registration. Honeypot-filled submissions are silently cancelled. */
+export async function register(
+  _prevState: ActionResult,
+  formData: FormData
+): Promise<ActionResult> {
+  // Hidden honeypot field — a bot fills it, a human never sees it.
+  if (String(formData.get("website") ?? "").trim() !== "") {
+    return { ok: false, error: "রেজিস্ট্রেশন সম্পন্ন হয়নি। আবার চেষ্টা করুন।" };
+  }
+
+  const challengeError = await verifyChallenge(formData);
+  if (challengeError) return { ok: false, error: challengeError };
+
+  const fullName = String(formData.get("full_name") ?? "").trim();
+  const mobile = normaliseMobile(String(formData.get("mobile") ?? ""));
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const password = String(formData.get("password") ?? "");
+
+  if (!fullName) return { ok: false, error: "পুরো নাম দিন।" };
+  if (!isValidMobile(mobile)) return { ok: false, error: "সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)।" };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "সঠিক ইমেইল দিন।" };
+  if (!isValidPassword(password)) {
+    return { ok: false, error: "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে এবং অক্ষর ও সংখ্যা দুটোই থাকতে হবে।" };
+  }
+
+  const supabase = await createServerSupabase();
+  const { data: signUp, error: signUpError } = await supabase.auth.signUp({
+    email,
+    password,
+    options: { data: { full_name: fullName, mobile } },
+  });
+  if (signUpError) {
+    if (signUpError.message.includes("already registered")) {
+      return { ok: false, error: "এই ইমেইলে already একটি অ্যাকাউন্ট আছে — লগইন করুন।" };
+    }
+    return { ok: false, error: "রেজিস্ট্রেশন হয়নি: " + signUpError.message };
+  }
+
+  // If email confirmation is ON in Supabase, there is no session yet.
+  let authed = !!signUp.session;
+  if (!authed) {
+    const { data: signIn } = await supabase.auth.signInWithPassword({ email, password });
+    authed = !!signIn.session;
+  }
+  if (!authed) {
+    return {
+      ok: false,
+      error:
+        "Supabase-এ email confirmation চালু আছে বলে প্রোফাইল তৈরি হয়নি। README-এর ধাপ ১ অনুযায়ী Supabase Auth সেটিংসে 'Confirm email' বন্ধ করুন, তারপর আবার রেজিস্টার করুন।",
+    };
+  }
+
+  const { data, error } = await supabase.rpc("register_profile", {
+    p_full_name: fullName,
+    p_mobile: mobile,
+    p_email: email,
+  });
+  if (error) {
+    return { ok: false, error: "প্রোফাইল তৈরি হয়নি: " + error.message };
+  }
+
+  const result = data as { role: string; approved: boolean; recovery_code: string | null };
+  if (result.role === "super_admin" && result.recovery_code) {
+    return {
+      ok: true,
+      recoveryCode: result.recovery_code,
+      message:
+        "আপনিই প্রথম রেজিস্ট্রেশনকারী — আপনি Super Admin হয়েছেন। নিচের recovery code-টি নিরাপদে সংরক্ষণ করুন; এটি আর দেখানো হবে না।",
+    };
+  }
+  return {
+    ok: true,
+    message:
+      "রেজিস্ট্রেশন জমা হয়েছে। Super Admin বা Coordinator অনুমোদন দিলে তবেই লগইন করতে পারবেন।",
+  };
+}
+
+export async function logout() {
+  const supabase = await createServerSupabase();
+  await supabase.auth.signOut();
+  redirect("/login");
+}
