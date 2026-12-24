@@ -1,5 +1,5 @@
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser } from "@/lib/auth";
+import { requireUser, canWrite } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
 import { formatDateTimeBn } from "@/lib/format";
 import { HR_APPLICATION_KINDS, LEAVE_STATUS_LABELS } from "@/lib/constants";
@@ -23,33 +23,36 @@ export default async function HrApplicationsPage() {
 
   const isCoordinator =
     session.profile?.role === "super_admin" || session.profile?.role === "coordinator";
+  const writable = canWrite(session);
 
   return (
     <div className="space-y-4">
       <PageTitle title="HR আবেদন" subtitle="Late waiver ও অন্যান্য আবেদন" />
 
-      <Card>
-        <h2 className="font-bold mb-3">আবেদন করুন</h2>
-        <form action={applyHrApplication} className="flex flex-wrap gap-2 items-end">
-          <div>
-            <label className={labelCls} htmlFor="kind">ধরন</label>
-            <select id="kind" name="kind" className={inputCls}>
-              {HR_APPLICATION_KINDS.map((k) => (
-                <option key={k.value} value={k.value}>{k.label}</option>
-              ))}
-            </select>
-          </div>
-          <div className="flex-1 min-w-48">
-            <label className={labelCls} htmlFor="details">বিবরণ *</label>
-            <input id="details" name="details" required placeholder="আবেদনের বিবরণ" className={inputCls} />
-          </div>
-          <div className="flex-1 min-w-40">
-            <label className={labelCls} htmlFor="sent_to">প্রাপক</label>
-            <input id="sent_to" name="sent_to" placeholder="যেমন: Coordinator" className={inputCls} />
-          </div>
-          <button type="submit" className={btnPrimary}>জমা দিন</button>
-        </form>
-      </Card>
+      {writable && (
+        <Card>
+          <h2 className="font-bold mb-3">আবেদন করুন</h2>
+          <form action={applyHrApplication} className="flex flex-wrap gap-2 items-end">
+            <div>
+              <label className={labelCls} htmlFor="kind">ধরন</label>
+              <select id="kind" name="kind" className={inputCls}>
+                {HR_APPLICATION_KINDS.map((k) => (
+                  <option key={k.value} value={k.value}>{k.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex-1 min-w-48">
+              <label className={labelCls} htmlFor="details">বিবরণ *</label>
+              <input id="details" name="details" required placeholder="আবেদনের বিবরণ" className={inputCls} />
+            </div>
+            <div className="flex-1 min-w-40">
+              <label className={labelCls} htmlFor="sent_to">প্রাপক</label>
+              <input id="sent_to" name="sent_to" placeholder="যেমন: Coordinator" className={inputCls} />
+            </div>
+            <button type="submit" className={btnPrimary}>জমা দিন</button>
+          </form>
+        </Card>
+      )}
 
       {(list ?? []).length === 0 ? (
         <Card><EmptyState text="কোনো আবেদন নেই।" /></Card>

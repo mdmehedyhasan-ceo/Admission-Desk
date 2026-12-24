@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser } from "@/lib/auth";
+import { requireUser, canWrite } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, btnPrimary } from "@/components/ui";
 import { formatDateTimeBn } from "@/lib/format";
 import { STAGES, SOURCES, CAMPUSES, STAGE_LABELS, SOURCE_LABELS, CAMPUS_LABELS, PROGRAMS } from "@/lib/constants";
@@ -13,6 +13,7 @@ export default async function LeadsPage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const session = await requireUser();
+  const writable = canWrite(session);
   const params = await searchParams;
   const supabase = await createServerSupabase();
 
@@ -53,9 +54,11 @@ export default async function LeadsPage({
         title="লিড পরিচিতি"
         subtitle={`${leads?.length ?? 0}টি লিড দেখানো হচ্ছে`}
         action={
-          <Link href="/leads/new" className={btnPrimary}>
-            ➕ নতুন লিড
-          </Link>
+          writable ? (
+            <Link href="/leads/new" className={btnPrimary}>
+              ➕ নতুন লিড
+            </Link>
+          ) : undefined
         }
       />
 

@@ -17,18 +17,22 @@ export default function ShellNav({
   name,
   initials,
   roleLabel,
+  role,
   unread,
-  isSuperAdmin,
 }: {
   children: React.ReactNode;
   name: string;
   initials: string;
   roleLabel: string;
+  role: Role;
   unread: number;
-  isSuperAdmin: boolean;
 }) {
   const pathname = usePathname();
   const active = pathname;
+
+  // Panel + CSV import are for Super Admin / Coordinator only; viewers are read-only.
+  const canManage = role === "super_admin" || role === "coordinator";
+  const writable = role !== "viewer";
 
   const NAV: NavItem[] = [
     { href: "/home", label: "হোম", icon: "🏠" },
@@ -89,6 +93,14 @@ export default function ShellNav({
   ];
   const MORE_LINKS: NavItem[] = MORE_GROUPS.flatMap((g) => g.items);
 
+  // Officers and viewers never see the CSV import link.
+  const visibleGroups: { heading: string; items: NavItem[] }[] = MORE_GROUPS.map(
+    (g) => ({
+      heading: g.heading,
+      items: g.items.filter((item) => item.href !== "/import" || canManage),
+    })
+  );
+
   const isActive = (href: string) =>
     active === href || (href !== "/home" && active.startsWith(href + "/"));
 
@@ -123,7 +135,7 @@ export default function ShellNav({
               <span>{item.icon}</span> {item.label}
             </Link>
           ))}
-          {MORE_GROUPS.map((group) => (
+          {visibleGroups.map((group) => (
             <div key={group.heading} className="mt-3">
               <p className="px-4 pb-1 text-[11px] font-bold uppercase tracking-wider opacity-60">
                 {group.heading}
@@ -141,7 +153,7 @@ export default function ShellNav({
               ))}
             </div>
           ))}
-          {isSuperAdmin && (
+          {canManage && (
             <Link
               href="/panel"
               className={`flex items-center gap-3 rounded-xl px-4 py-3 text-[15px] ${
@@ -203,13 +215,15 @@ export default function ShellNav({
           {children}
         </main>
 
-        {/* Floating New Lead button */}
-        <Link
-          href="/leads/new"
-          className="fixed bottom-20 lg:bottom-6 right-4 z-40 bg-su-purple text-white shadow-lg rounded-full px-5 py-3.5 font-bold flex items-center gap-2 text-[15px]"
-        >
-          ➕ নতুন লিড
-        </Link>
+        {/* Floating New Lead button (hidden for read-only viewers) */}
+        {writable && (
+          <Link
+            href="/leads/new"
+            className="fixed bottom-20 lg:bottom-6 right-4 z-40 bg-su-purple text-white shadow-lg rounded-full px-5 py-3.5 font-bold flex items-center gap-2 text-[15px]"
+          >
+            ➕ নতুন লিড
+          </Link>
+        )}
 
         {/* Bottom tab bar (phones) */}
         <nav className="fixed bottom-0 inset-x-0 z-40 bg-white border-t shadow-[0_-2px_10px_rgba(0,0,0,0.08)] lg:hidden">

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser } from "@/lib/auth";
+import { requireUser, canWrite } from "@/lib/auth";
 
 export async function createAsset(formData: FormData) {
   const session = await requireUser();
@@ -43,6 +43,7 @@ export async function updateAssetStatus(formData: FormData) {
 
 export async function sendMessage(formData: FormData) {
   const session = await requireUser();
+  if (!canWrite(session)) return;
   const conversationId = String(formData.get("conversation_id") ?? "");
   const body = String(formData.get("body") ?? "").trim();
   if (!conversationId || !body) return;
@@ -63,6 +64,7 @@ export async function sendMessage(formData: FormData) {
 
 export async function createConversation(formData: FormData) {
   const session = await requireUser();
+  if (!canWrite(session)) return;
   const name = String(formData.get("name") ?? "").trim();
   const kind = String(formData.get("kind") ?? "private");
   if (!name) return;

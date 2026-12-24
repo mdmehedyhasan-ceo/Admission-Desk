@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser } from "@/lib/auth";
+import { requireUser, canWrite } from "@/lib/auth";
 import { PageTitle, Card, EmptyState, BackLink, inputCls, btnPrimary } from "@/components/ui";
 import { formatDateTimeBn } from "@/lib/format";
 import { sendMessage } from "../../assets/actions";
@@ -13,6 +13,7 @@ export default async function ConversationPage({
   params: Promise<{ id: string }>;
 }) {
   const session = await requireUser();
+  const writable = canWrite(session);
   const { id } = await params;
   const supabase = await createServerSupabase();
 
@@ -54,14 +55,16 @@ export default async function ConversationPage({
         )}
       </Card>
 
-      <Card>
-        <form action={sendMessage} className="flex gap-2">
-          <input type="hidden" name="conversation_id" value={conv.id} />
-          <input name="body" required placeholder="বার্তা লিখুন…" className={inputCls + " flex-1"} />
-          <button type="submit" className={btnPrimary}>পাঠান</button>
-        </form>
-        <p className="text-xs text-slate-500 mt-2">v1-এ রিয়েল-টাইম নেই — নতুন বার্তা দেখতে পাতাটি রিফ্রেশ করুন।</p>
-      </Card>
+      {writable && (
+        <Card>
+          <form action={sendMessage} className="flex gap-2">
+            <input type="hidden" name="conversation_id" value={conv.id} />
+            <input name="body" required placeholder="বার্তা লিখুন…" className={inputCls + " flex-1"} />
+            <button type="submit" className={btnPrimary}>পাঠান</button>
+          </form>
+          <p className="text-xs text-slate-500 mt-2">v1-এ রিয়েল-টাইম নেই — নতুন বার্তা দেখতে পাতাটি রিফ্রেশ করুন।</p>
+        </Card>
+      )}
     </div>
   );
 }

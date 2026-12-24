@@ -127,6 +127,12 @@ export default function LoginForm({ urlError }: { urlError?: string }) {
         {pending ? "লগইন হচ্ছে…" : "লগইন করুন"}
       </button>
 
+      <p className="text-center text-sm">
+        <a href="/forgot-password" className="text-su-purple font-semibold underline">
+          পাসওয়ার্ড ভুলে গেছেন?
+        </a>
+      </p>
+
       <p className="text-center text-sm text-slate-600">
         অ্যাকাউন্ট নেই?{" "}
         <a href="/register" className="text-su-purple font-bold underline">

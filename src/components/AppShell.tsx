@@ -30,8 +30,8 @@ export default async function AppShell({ children }: { children: React.ReactNode
       name={session.profile.full_name}
       initials={initials}
       roleLabel={ROLE_LABELS[session.profile.role] ?? session.profile.role}
+      role={session.profile.role}
       unread={unread ?? 0}
-      isSuperAdmin={session.profile.role === "super_admin"}
     >
       {children}
     </ShellNav>

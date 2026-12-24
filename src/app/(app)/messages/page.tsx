@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser } from "@/lib/auth";
+import { requireUser, canWrite } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
 import { formatDateTimeBn } from "@/lib/format";
 import { createConversation } from "../assets/actions";
@@ -12,7 +12,8 @@ export default async function MessagesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  await requireUser();
+  const session = await requireUser();
+  const writable = canWrite(session);
   const params = await searchParams;
   const kind = params.kind ?? "";
   const supabase = await createServerSupabase();
@@ -44,24 +45,26 @@ export default async function MessagesPage({
         </div>
       </Card>
 
-      <Card>
-        <h2 className="font-bold mb-3">নতুন কথোপকথন</h2>
-        <form action={createConversation} className="flex flex-wrap gap-2 items-end">
-          <div className="flex-1 min-w-48">
-            <label className={labelCls} htmlFor="name">নাম *</label>
-            <input id="name" name="name" required placeholder="ব্যক্তি / গ্রুপ / চ্যানেলের নাম" className={inputCls} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="kind">ধরন</label>
-            <select id="kind" name="kind" className={inputCls}>
-              <option value="private">প্রাইভেট</option>
-              <option value="group">গ্রুপ</option>
-              <option value="channel">চ্যানেল</option>
-            </select>
-          </div>
-          <button type="submit" className={btnPrimary}>তৈরি করুন</button>
-        </form>
-      </Card>
+      {writable && (
+        <Card>
+          <h2 className="font-bold mb-3">নতুন কথোপকথন</h2>
+          <form action={createConversation} className="flex flex-wrap gap-2 items-end">
+            <div className="flex-1 min-w-48">
+              <label className={labelCls} htmlFor="name">নাম *</label>
+              <input id="name" name="name" required placeholder="ব্যক্তি / গ্রুপ / চ্যানেলের নাম" className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="kind">ধরন</label>
+              <select id="kind" name="kind" className={inputCls}>
+                <option value="private">প্রাইভেট</option>
+                <option value="group">গ্রুপ</option>
+                <option value="channel">চ্যানেল</option>
+              </select>
+            </div>
+            <button type="submit" className={btnPrimary}>তৈরি করুন</button>
+          </form>
+        </Card>
+      )}
 
       {(convs ?? []).length === 0 ? (
         <Card><EmptyState text="কোনো কথোপকথন নেই।" /></Card>

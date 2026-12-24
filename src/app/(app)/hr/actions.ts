@@ -11,6 +11,7 @@ function daysBetween(a: string, b: string) {
 
 export async function applyLeave(formData: FormData) {
   const session = await requireUser();
+  if (!canWrite(session)) return;
   const leaveType = String(formData.get("leave_type") ?? "sick");
   const start = String(formData.get("start_date") ?? "");
   const end = String(formData.get("end_date") ?? start);
@@ -46,6 +47,7 @@ export async function decideLeave(formData: FormData) {
 
 export async function applyHrApplication(formData: FormData) {
   const session = await requireUser();
+  if (!canWrite(session)) return;
   const kind = String(formData.get("kind") ?? "late_waiver");
   const details = String(formData.get("details") ?? "").trim();
   const sentTo = String(formData.get("sent_to") ?? "").trim();

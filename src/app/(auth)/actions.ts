@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { isValidMobile, isValidPassword, normaliseMobile } from "@/lib/format";
 
@@ -9,6 +10,8 @@ export interface ActionResult {
   error?: string;
   recoveryCode?: string;
   message?: string;
+  /** Machine-readable error kind (e.g. "no-session" for the reset fallback). */
+  code?: string;
 }
 
 /** Login with email or mobile + password. No OTP. */
@@ -156,4 +159,69 @@ export async function logout() {
   const supabase = await createServerSupabase();
   await supabase.auth.signOut();
   redirect("/login");
+}
+
+/** Forgot password: email a reset link (Supabase Auth, no OTP). */
+export async function requestPasswordReset(
+  _prevState: ActionResult,
+  formData: FormData
+): Promise<ActionResult> {
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: "সঠিক ইমেইল দিন।" };
+  }
+
+  // The recovery email must land on /auth/callback so the ?code= can be
+  // exchanged for a session, which then forwards to /reset-password.
+  // Derive the origin from the request; fall back to the production URL.
+  const origin =
+    (await headers()).get("origin") ?? "https://admission-desk-mehedy3.vercel.app";
+  const redirectTo = `${origin}/auth/callback?next=/reset-password`;
+
+  const supabase = await createServerSupabase();
+  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+  if (error) {
+    return { ok: false, error: "ইমেইল পাঠানো যায়নি: " + error.message };
+  }
+
+  // Same message whether or not the email has an account — never reveal it.
+  return {
+    ok: true,
+    message: "ইমেইল পাঠানো হয়েছে — ইনবক্স দেখুন। লিংকটি ১ ঘণ্টা কার্যকর থাকবে। স্প্যাম ফোল্ডারটিও দেখুন।",
+  };
+}
+
+/** Set a new password from a recovery session (after /auth/callback). */
+export async function resetPassword(
+  _prevState: ActionResult,
+  formData: FormData
+): Promise<ActionResult> {
+  const password = String(formData.get("password") ?? "");
+  const confirm = String(formData.get("confirm_password") ?? "");
+  if (!isValidPassword(password)) {
+    return {
+      ok: false,
+      error: "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে এবং অক্ষর ও সংখ্যা দুটোই থাকতে হবে।",
+    };
+  }
+  if (password !== confirm) {
+    return { ok: false, error: "দুটি পাসওয়ার্ড মিলছে না — আবার লিখুন।" };
+  }
+
+  const supabase = await createServerSupabase();
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) {
+    // The recovery link may use the #access_token style, whose session the
+    // server cannot see — the form then retries via the browser client.
+    if (error.message.includes("session") || error.message.includes("Auth session")) {
+      return { ok: false, code: "no-session", error: "সেশন পাওয়া যায়নি — লিংকটি আবার খুলুন।" };
+    }
+    return { ok: false, error: "পাসওয়ার্ড পরিবর্তন হয়নি: " + error.message };
+  }
+
+  await supabase.auth.signOut();
+  return {
+    ok: true,
+    message: "পাসওয়ার্ড পরিবর্তন হয়েছে — নতুন পাসওয়ার্ড দিয়ে লগইন করুন।",
+  };
 }

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser } from "@/lib/auth";
+import { requireUser, canWrite } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
 import { formatDateBn } from "@/lib/format";
 import { LEAVE_TYPES, LEAVE_TYPE_LABELS, LEAVE_STATUS_LABELS } from "@/lib/constants";
@@ -28,6 +28,7 @@ export default async function LeavesPage({
 
   const isCoordinator =
     session.profile?.role === "super_admin" || session.profile?.role === "coordinator";
+  const writable = canWrite(session);
 
   return (
     <div className="space-y-4">
@@ -48,32 +49,34 @@ export default async function LeavesPage({
         </div>
       </Card>
 
-      <Card>
-        <h2 className="font-bold mb-3">ছুটির আবেদন করুন</h2>
-        <form action={applyLeave} className="flex flex-wrap gap-2 items-end">
-          <div>
-            <label className={labelCls} htmlFor="leave_type">ধরন</label>
-            <select id="leave_type" name="leave_type" className={inputCls}>
-              {LEAVE_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>{t.label}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="start_date">শুরু *</label>
-            <input id="start_date" name="start_date" type="date" required className={inputCls} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="end_date">শেষ</label>
-            <input id="end_date" name="end_date" type="date" className={inputCls} />
-          </div>
-          <div className="flex-1 min-w-48">
-            <label className={labelCls} htmlFor="reason">কারণ *</label>
-            <input id="reason" name="reason" required placeholder="ছুটির কারণ" className={inputCls} />
-          </div>
-          <button type="submit" className={btnPrimary}>আবেদন করুন</button>
-        </form>
-      </Card>
+      {writable && (
+        <Card>
+          <h2 className="font-bold mb-3">ছুটির আবেদন করুন</h2>
+          <form action={applyLeave} className="flex flex-wrap gap-2 items-end">
+            <div>
+              <label className={labelCls} htmlFor="leave_type">ধরন</label>
+              <select id="leave_type" name="leave_type" className={inputCls}>
+                {LEAVE_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="start_date">শুরু *</label>
+              <input id="start_date" name="start_date" type="date" required className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="end_date">শেষ</label>
+              <input id="end_date" name="end_date" type="date" className={inputCls} />
+            </div>
+            <div className="flex-1 min-w-48">
+              <label className={labelCls} htmlFor="reason">কারণ *</label>
+              <input id="reason" name="reason" required placeholder="ছুটির কারণ" className={inputCls} />
+            </div>
+            <button type="submit" className={btnPrimary}>আবেদন করুন</button>
+          </form>
+        </Card>
+      )}
 
       {(leaves ?? []).length === 0 ? (
         <Card><EmptyState text="কোনো ছুটির আবেদন নেই।" /></Card>

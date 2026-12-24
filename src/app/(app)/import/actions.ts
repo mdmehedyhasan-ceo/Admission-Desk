@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser, canWrite } from "@/lib/auth";
+import { requireRole, canWrite } from "@/lib/auth";
 import { phoneDedupeKey, normaliseMobile, isValidMobile } from "@/lib/format";
 
 export interface ImportResult {
@@ -16,7 +16,8 @@ export async function importLeads(
   _prevState: ImportResult,
   formData: FormData
 ): Promise<ImportResult> {
-  const session = await requireUser();
+  // CSV import is for Super Admin / Coordinator only.
+  const session = await requireRole(["super_admin", "coordinator"]);
   if (!canWrite(session)) return { ok: false, error: "Viewer ইমপোর্ট করতে পারেন না।" };
 
   let rows: { name: string; mobile: string; program: string; stage: string; source: string }[];

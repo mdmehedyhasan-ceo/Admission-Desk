@@ -77,7 +77,9 @@ export default async function MorePage() {
         <div key={g.heading}>
           <h2 className="font-bold text-sm text-slate-500 uppercase tracking-wide mb-2">{g.heading}</h2>
           <div className="grid grid-cols-2 gap-2">
-            {g.items.map((item) => (
+            {g.items
+              .filter((item) => item.href !== "/import" || isCoordinator)
+              .map((item) => (
               <Link key={item.href} href={item.href}>
                 <Card className="h-full">
                   <p className="text-xl">{item.icon}</p>

@@ -52,8 +52,11 @@ export default async function SettingsPage() {
       <Card>
         <h2 className="font-bold mb-2">পাসওয়ার্ড</h2>
         <p className="text-sm text-slate-600">
-          পাসওয়ার্ড পরিবর্তন করতে Supabase Auth-এর “Forgot password” ফ্লো ব্যবহার করুন,
-          অথবা Coordinator-এর সাথে যোগাযোগ করুন। v1-এ অ্যাপের ভেতরে পাসওয়ার্ড পরিবর্তনের ফর্ম নেই।
+          পাসওয়ার্ড ভুলে গেলে{" "}
+          <Link href="/forgot-password" className="text-su-purple font-bold underline">
+            এখানে রিসেট করুন
+          </Link>
+          {" "}— ইমেইলে পাঠানো লিংক দিয়ে নতুন পাসওয়ার্ড দিন। অথবা Coordinator-এর সাথে যোগাযোগ করুন।
         </p>
       </Card>
 

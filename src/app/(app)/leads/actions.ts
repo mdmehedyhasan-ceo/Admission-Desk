@@ -93,6 +93,7 @@ export async function createLead(
 
 export async function addLeadNote(formData: FormData): Promise<void> {
   const session = await requireUser();
+  if (!canWrite(session)) return;
   const leadId = String(formData.get("lead_id") ?? "");
   const kind = String(formData.get("kind") ?? "note");
   const body = String(formData.get("body") ?? "").trim();
