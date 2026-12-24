@@ -61,11 +61,29 @@ export async function login(
 
   await supabase.rpc("reset_login_attempts", { p_identifier: identifier });
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("approved")
-    .eq("email", email)
-    .single();
+  // Profile check by auth user id (same as getSessionUser). The hand-created
+  // Super Admin profile's email column cannot be relied on for the lookup,
+  // so fall back to the email only if the id lookup finds nothing.
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  let profile: { approved: boolean } | null = null;
+  if (user) {
+    const { data } = await supabase
+      .from("profiles")
+      .select("approved")
+      .eq("id", user.id)
+      .single();
+    profile = data;
+  }
+  if (!profile) {
+    const { data } = await supabase
+      .from("profiles")
+      .select("approved")
+      .eq("email", email)
+      .single();
+    profile = data;
+  }
   if (!profile) {
     await supabase.auth.signOut();
     return { ok: false, error: "প্রোফাইল পাওয়া যায়নি — Coordinator-এর সাথে যোগাযোগ করুন।" };
