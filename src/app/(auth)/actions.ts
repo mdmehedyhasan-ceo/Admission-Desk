@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
+import { createClient } from "@supabase/supabase-js";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { isValidMobile, isValidPassword, normaliseMobile } from "@/lib/format";
 
@@ -53,7 +54,10 @@ export async function login(
     email = resolved as string;
   }
 
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data: signInData, error } = await supabase.auth.signInWithPassword({
+    email,
+    password,
+  });
   if (error) {
     await supabase.rpc("record_failed_login", { p_identifier: identifier });
     return { ok: false, error: "ইমেইল/মোবাইল বা পাসওয়ার্ড ভুল।" };
@@ -61,28 +65,50 @@ export async function login(
 
   await supabase.rpc("reset_login_attempts", { p_identifier: identifier });
 
-  // Profile check by auth user id (same as getSessionUser). The hand-created
-  // Super Admin profile's email column cannot be relied on for the lookup,
-  // so fall back to the email only if the id lookup finds nothing.
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Profile check — do NOT rely on getUser() or cookie/session propagation
+  // right after sign-in: the cookie-bound client may not yet carry the fresh
+  // session, so its PostgREST reads run without a JWT and RLS hides the row
+  // ("প্রোফাইল পাওয়া যায়নি" even though the row exists). Use the user id +
+  // access token returned by signInWithPassword directly, and query through
+  // a client that carries that token explicitly. The hand-created Super Admin
+  // profile's email column cannot be relied on for the lookup, so fall back
+  // to the email only if the id lookup finds nothing.
+  const userId = signInData.user?.id;
+  const accessToken = signInData.session?.access_token;
   let profile: { approved: boolean } | null = null;
-  if (user) {
-    const { data } = await supabase
-      .from("profiles")
-      .select("approved")
-      .eq("id", user.id)
-      .single();
-    profile = data;
-  }
-  if (!profile) {
-    const { data } = await supabase
-      .from("profiles")
-      .select("approved")
-      .eq("email", email)
-      .single();
-    profile = data;
+  if (userId && accessToken) {
+    const authed = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      {
+        global: { headers: { Authorization: `Bearer ${accessToken}` } },
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      }
+    );
+
+    const lookupProfile = async (): Promise<{ approved: boolean } | null> => {
+      const { data } = await authed
+        .from("profiles")
+        .select("approved")
+        .eq("id", userId)
+        .single();
+      if (data) return data;
+      const { data: byEmail } = await authed
+        .from("profiles")
+        .select("approved")
+        .eq("email", email)
+        .single();
+      return byEmail;
+    };
+
+    profile = await lookupProfile();
+    if (!profile) {
+      // Backfill the profile from auth.users (SECURITY DEFINER, bypasses
+      // RLS) — e.g. when registration created the auth user but not the row
+      // — then look again.
+      await authed.rpc("ensure_profile");
+      profile = await lookupProfile();
+    }
   }
   if (!profile) {
     await supabase.auth.signOut();
