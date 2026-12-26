@@ -10,7 +10,13 @@
  *
  *   [Phone Call] Prospects: Positive
  *   <note — required, free text, may span lines>
- *   Call Summary: <optional summary>
+ *   Call Summary: <optional summary>          (label varies by channel:
+ *     "Session Summary" for Physical Visit, "Message Summary" for
+ *     WhatsApp Message / SMS, "Email Summary" for Email)
+ *   Info Sent Items: <optional, only when present in a stored body>
+ *   Admission Policy: <optional, Physical Visit → Admit only>
+ *   Visit Scheduled: Yes                       (only when the contact
+ *     moved the lead to Schedule Visit)
  *   Next Follow-up: 27-12-2026 11:00 AM
  *   Duration: 12 min            (optional)
  *   Reminder: On                (only when the reminder is on)
@@ -29,6 +35,14 @@ export interface ParsedContact {
   prospectsLabel: string;
   note: string;
   summary: string;
+  /** Label the summary was stored under, e.g. "Call Summary". */
+  summaryLabel: string;
+  /** e.g. "Scholarship Info" — only when the stored body has the line. */
+  infoSent: string;
+  /** e.g. "Main Policy" — only for Physical Visit → Admit contacts. */
+  admissionPolicy: string;
+  /** True when the stored body carries a "Visit Scheduled: Yes" line. */
+  visitScheduled: boolean;
   /** Already formatted "DD-MM-YYYY hh:mm AM", or "" when unknown. */
   nextFollowup: string;
   /** e.g. "12 min", or "" when not recorded. */
@@ -51,6 +65,14 @@ export function isContactLogRow(kind: string, body: string): boolean {
   return /^\[[^\]\n]+\]/.test(body);
 }
 
+/** Summary label for a channel (DataBrandix screenshots 3–5). */
+export function summaryLabelForChannel(channelLabel: string): string {
+  if (channelLabel === "Physical Visit" || channelLabel === "In-person") return "Session Summary";
+  if (channelLabel === "WhatsApp Message" || channelLabel === "SMS") return "Message Summary";
+  if (channelLabel === "Email") return "Email Summary";
+  return "Call Summary";
+}
+
 export function buildContactBody(input: {
   channelLabel: string;
   prospectsLabel: string;
@@ -59,12 +81,22 @@ export function buildContactBody(input: {
   nextFollowupLabel: string;
   durationMinutes: string;
   reminderOn: boolean;
+  /** Defaults to summaryLabelForChannel(channelLabel). */
+  summaryLabel?: string;
+  /** Physical Visit → Admit only. */
+  admissionPolicy?: string;
+  /** True when this contact moved the lead to Schedule Visit. */
+  visitScheduled?: boolean;
 }): string {
   const lines = [
     `[${input.channelLabel}] Prospects: ${input.prospectsLabel}`,
     input.note.trim(),
   ];
-  if (input.summary.trim()) lines.push(`Call Summary: ${input.summary.trim()}`);
+  if (input.summary.trim()) {
+    lines.push(`${input.summaryLabel ?? summaryLabelForChannel(input.channelLabel)}: ${input.summary.trim()}`);
+  }
+  if (input.admissionPolicy?.trim()) lines.push(`Admission Policy: ${input.admissionPolicy.trim()}`);
+  if (input.visitScheduled) lines.push("Visit Scheduled: Yes");
   if (input.nextFollowupLabel) lines.push(`Next Follow-up: ${input.nextFollowupLabel}`);
   if (input.durationMinutes.trim()) lines.push(`Duration: ${input.durationMinutes.trim()} min`);
   if (input.reminderOn) lines.push("Reminder: On");
@@ -78,12 +110,23 @@ export function parseContactBody(body: string): ParsedContact {
   const channel = m ? m[1] : "";
   const prospectsLabel = m ? m[2] : "";
   let summary = "";
+  let summaryLabel = "";
+  let infoSent = "";
+  let admissionPolicy = "";
+  let visitScheduled = false;
   let nextFollowup = "";
   let duration = "";
   let reminder = "";
   const rest: string[] = [];
+  const SUMMARY_PREFIXES = ["Call Summary: ", "Session Summary: ", "Message Summary: ", "Email Summary: "];
   for (const line of lines.slice(1)) {
-    if (line.startsWith("Call Summary: ")) summary = line.slice("Call Summary: ".length);
+    const summaryPrefix = SUMMARY_PREFIXES.find((p) => line.startsWith(p));
+    if (summaryPrefix) {
+      summary = line.slice(summaryPrefix.length);
+      summaryLabel = summaryPrefix.slice(0, -2);
+    } else if (line.startsWith("Info Sent Items: ")) infoSent = line.slice("Info Sent Items: ".length);
+    else if (line.startsWith("Admission Policy: ")) admissionPolicy = line.slice("Admission Policy: ".length);
+    else if (line === "Visit Scheduled: Yes") visitScheduled = true;
     else if (line.startsWith("Next Follow-up: ")) nextFollowup = line.slice("Next Follow-up: ".length);
     else if (line.startsWith("Duration: ")) duration = line.slice("Duration: ".length);
     else if (line.startsWith("Reminder: ")) reminder = line.slice("Reminder: ".length);
@@ -91,13 +134,21 @@ export function parseContactBody(body: string): ParsedContact {
   }
   const note = rest.join("\n").trim();
   // Legacy rows: the free text was the old summary — show it as both.
-  if (!summary && note) summary = note;
+  if (!summary && note) {
+    summary = note;
+    summaryLabel = summaryLabelForChannel(channel);
+  }
+  if (!summaryLabel) summaryLabel = summaryLabelForChannel(channel);
   return {
     channel,
     prospects: PROSPECT_LABEL_TO_VALUE[prospectsLabel] ?? "",
     prospectsLabel,
     note,
     summary,
+    summaryLabel,
+    infoSent,
+    admissionPolicy,
+    visitScheduled,
     nextFollowup,
     duration,
     reminder,

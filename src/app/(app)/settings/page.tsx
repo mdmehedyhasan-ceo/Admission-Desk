@@ -29,6 +29,15 @@ const SOURCE_MAPPING: { source: string; category: string }[] = [
   { source: "WhatsApp", category: "WhatsApp" },
 ];
 
+const LEAD_ADMIN_LINKS = [
+  { href: "/lead-admin/sources", label: "Lead Sources", note: "Sources + Source Mapping" },
+  { href: "/lead-admin/custom-fields", label: "Manage Custom Fields", note: "Extra fields on leads" },
+  { href: "/lead-admin/labels", label: "Lead Labels", note: "Coloured lead tags" },
+  { href: "/lead-admin/import", label: "Lead Import", note: "CSV upload & preview" },
+  { href: "/lead-admin/duplicates", label: "Lead Duplicates", note: "Same mobile / email" },
+  { href: "/hr/departments", label: "Departments", note: "HR departments" },
+] as const;
+
 export default async function SettingsPage({
   searchParams,
 }: {
@@ -43,6 +52,26 @@ export default async function SettingsPage({
   return (
     <div className="space-y-4">
       <PageTitle title="Lead Setting" subtitle="Admission lead settings." />
+
+      <Card>
+        <h2 className="font-bold mb-2">Lead Admin</h2>
+        <p className="text-sm text-slate-600 mb-3">
+          The working lead-admin pages. The Lead Source tab below is the
+          reference view; sources are managed from Lead Sources.
+        </p>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {LEAD_ADMIN_LINKS.map((l) => (
+            <Link
+              key={l.href}
+              href={l.href}
+              className="rounded-xl border border-slate-200 px-3 py-2.5 hover:border-blue-300 hover:bg-blue-50/50"
+            >
+              <span className="block text-sm font-semibold text-blue-700">{l.label}</span>
+              <span className="block text-xs text-slate-500 mt-0.5">{l.note}</span>
+            </Link>
+          ))}
+        </div>
+      </Card>
 
       <Card>
         <div className="flex flex-wrap gap-2">

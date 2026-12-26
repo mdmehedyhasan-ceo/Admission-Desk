@@ -93,6 +93,8 @@ const LOCK_D =
   "M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z";
 const USER_D =
   "M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z";
+const DOC_D =
+  "M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125.504 1.125-1.125V11.25a9 9 0 00-9-9z";
 const TREND_UP_D =
   "M2.25 18L9 11.25l4.306 4.307a11.95 11.95 0 015.814-5.519l2.74-1.22m0 0l-5.94-2.28m5.94 2.28l-2.28 5.941";
 const FLAME_D =
@@ -106,47 +108,73 @@ const PAUSE_D = "M9 5v14M15 5v14";
 /* ------------------------------------------------------------------ */
 
 /**
- * "call" is a legacy alias for "phone_call": the older trigger buttons
- * (e.g. the lead-detail action row) still pass "call". The modal
- * normalises it to "phone_call" on open.
+ * "call" is a legacy alias for "phone_call"; "whatsapp" for
+ * "whatsapp_message"; "in_person" for "physical_visit". The older trigger
+ * buttons (e.g. the lead-detail action row) still pass the old values.
+ * The modal normalises them on open.
  */
 export type Channel =
   | "call"
   | "phone_call"
   | "whatsapp_call"
   | "whatsapp"
+  | "whatsapp_message"
   | "sms"
   | "email"
   | "in_person"
-  | "note";
+  | "physical_visit";
 
-type ChannelValue = Exclude<Channel, "call">;
+type ChannelValue = "phone_call" | "whatsapp_call" | "whatsapp_message" | "sms" | "physical_visit" | "email";
 
+/** Exactly the six channels in DataBrandix screenshot 1. */
 const CHANNEL_OPTIONS: { value: ChannelValue; label: string }[] = [
   { value: "phone_call", label: "Phone Call" },
   { value: "whatsapp_call", label: "WhatsApp Call" },
-  { value: "whatsapp", label: "WhatsApp" },
+  { value: "whatsapp_message", label: "WhatsApp Message" },
   { value: "sms", label: "SMS" },
+  { value: "physical_visit", label: "Physical Visit" },
   { value: "email", label: "Email" },
-  { value: "in_person", label: "In-person" },
-  { value: "note", label: "Note" },
 ];
 
 function normalizeChannel(channel: Channel): ChannelValue {
-  return channel === "call" ? "phone_call" : channel;
+  if (channel === "call") return "phone_call";
+  if (channel === "whatsapp") return "whatsapp_message";
+  if (channel === "in_person") return "physical_visit";
+  return channel;
 }
 
-/** Must match the OUTCOMES list in app/(app)/leads/[id]/actions.ts. */
-const OUTCOMES = [
-  "Connected (talked)",
-  "No answer",
-  "Switched off",
-  "Unreachable",
-  "Call back later",
-  "Busy",
-  "Wrong Number",
-  "Not Interested",
+/**
+ * Outcomes — exactly the seven in DataBrandix screenshot 3, in that order.
+ * Must match the OUTCOMES list in app/(app)/leads/[id]/actions.ts.
+ * "Sudden Walk-in Visit" is disabled unless Channel is Physical Visit.
+ * Legacy outcomes "Call back later" / "Not Interested" were removed
+ * 2026-12-26: the deep-dive spec lists no per-channel outcome values and
+ * neither appears as a DataBrandix contact outcome in it (see actions.ts).
+ * "Wrong number" uses the screenshot's lowercase-n casing.
+ */
+const OUTCOME_OPTIONS: { value: string; needsPhysicalVisit?: boolean }[] = [
+  { value: "Connected (talked)" },
+  { value: "Sudden Walk-in Visit", needsPhysicalVisit: true },
+  { value: "No answer" },
+  { value: "Wrong number" },
+  { value: "Switched off" },
+  { value: "Unreachable" },
+  { value: "Busy" },
 ];
+
+/** Summary field label/placeholder per channel (screenshots 3–5). */
+const SUMMARY_COPY: Record<ChannelValue, { label: string; placeholder: string }> = {
+  phone_call: { label: "Call Summary", placeholder: "What the student said (Bangla is fine)" },
+  whatsapp_call: { label: "Call Summary", placeholder: "What the student said (Bangla is fine)" },
+  whatsapp_message: { label: "Message Summary", placeholder: "What was discussed in the message (Bangla is fine)" },
+  sms: { label: "Message Summary", placeholder: "What was sent / what the student replied (Bangla is fine)" },
+  physical_visit: { label: "Session Summary", placeholder: "What was discussed during the visit (Bangla is fine)" },
+  email: { label: "Email Summary", placeholder: "What was written in the email (Bangla is fine)" },
+};
+
+/** Admission policies for Physical Visit → Admit (screenshot 4). Static:
+ * fee_policies holds semester policies, not these three names (see actions.ts). */
+const ADMISSION_POLICIES = ["40% Waiver Policy", "Main Policy", "Sister Concern"] as const;
 
 type ProspectValue = "positive" | "maybe" | "negative" | "declined";
 
@@ -169,7 +197,16 @@ const PROSPECT_PILL: Record<string, string> = {
   declined: "bg-red-50 text-red-700",
 };
 
-type MoveValue = "stay" | "in_contact" | "hot_call" | "visit_scheduled" | "rejected_lost";
+type MoveValue = "stay" | "in_contact" | "hot_call" | "visit_scheduled" | "rejected_lost" | "visited" | "admitted";
+
+/** Physical Visit → Sudden Walk-in Visit stage buttons (screenshots 4–5). */
+type VisitMove = "visited" | "admit" | "reschedule";
+
+const VISIT_MOVE_OPTIONS: { value: VisitMove; label: string; icon: MoveIconKind }[] = [
+  { value: "visited", label: "Visited", icon: "check" },
+  { value: "admit", label: "Admit", icon: "user" },
+  { value: "reschedule", label: "Reschedule Visit", icon: "calendar" },
+];
 
 /**
  * Prospects-gated stage moves (mirrored server-side in actions.ts):
@@ -192,7 +229,7 @@ const MOVE_HINTS: Record<ProspectValue, string> = {
   declined: "Declined — no stage move. Choose Lost below to mark this lead as lost.",
 };
 
-type MoveIconKind = "pause" | "chat" | "flame" | "calendar" | "lost";
+type MoveIconKind = "pause" | "chat" | "flame" | "calendar" | "lost" | "check" | "user";
 
 const MOVE_OPTIONS: { value: MoveValue; label: string; icon: MoveIconKind }[] = [
   { value: "stay", label: "Stay · log", icon: "pause" },
@@ -208,6 +245,8 @@ const MOVE_ICONS: Record<MoveIconKind, string> = {
   flame: FLAME_D,
   calendar: CALENDAR_D,
   lost: NO_SYMBOL_D,
+  check: CHECK_D,
+  user: USER_D,
 };
 
 function stageTone(stage: string): string {
@@ -223,8 +262,13 @@ function channelTone(channel: string): { bg: string; d: string } {
       return { bg: "bg-sky-500", d: CHAT_D };
     case "Email":
       return { bg: "bg-blue-600", d: CHAT_D };
+    case "Physical Visit":
     case "In-person":
-      return { bg: "bg-amber-500", d: USER_D };
+      return { bg: "bg-violet-600", d: USER_D };
+    case "WhatsApp Message":
+      return { bg: "bg-green-600", d: CHAT_D };
+    case "WhatsApp Call":
+      return { bg: "bg-green-600", d: PHONE_D };
     case "Note":
       return { bg: "bg-slate-500", d: CHAT_D };
     default:
@@ -232,10 +276,21 @@ function channelTone(channel: string): { bg: string; d: string } {
   }
 }
 
+/** Grey for no-answer style outcomes, green for connected / walk-in. */
+function outcomeTone(outcome: string): string {
+  if (outcome === "Connected (talked)" || outcome === "Sudden Walk-in Visit") {
+    return "bg-green-50 text-green-700";
+  }
+  return "bg-slate-100 text-slate-600";
+}
+
 function PreviousContactRow({ row }: { row: LogContactHistoryRow }) {
   const parsed = parseContactBody(row.body);
   const channelLabel = parsed.channel || (row.kind === "call" ? "Call" : "Note");
   const tone = channelTone(channelLabel);
+  // Footer matches the screenshots: "25-12-2026 12:44 pm · Officer Name"
+  // (lowercase am/pm, no comma).
+  const when = formatDateTimeNoComma(row.createdAt).replace(/ AM$/, " am").replace(/ PM$/, " pm");
   return (
     <li className="relative ml-2 border-l-2 border-slate-200 pb-5 pl-4 last:pb-0">
       <span
@@ -246,8 +301,10 @@ function PreviousContactRow({ row }: { row: LogContactHistoryRow }) {
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-bold">{channelLabel}</span>
         {row.outcome && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-xs font-semibold text-green-700">
-            <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${outcomeTone(row.outcome)}`}
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-current" />
             {row.outcome}
           </span>
         )}
@@ -260,6 +317,16 @@ function PreviousContactRow({ row }: { row: LogContactHistoryRow }) {
             {parsed.prospectsLabel}
           </span>
         )}
+        {channelLabel === "Physical Visit" && (
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+            One-to-one session (met in person)
+          </span>
+        )}
+        {parsed.visitScheduled && (
+          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
+            → Visit Scheduled
+          </span>
+        )}
       </div>
       {parsed.note && (
         <div className="mt-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">
@@ -268,7 +335,17 @@ function PreviousContactRow({ row }: { row: LogContactHistoryRow }) {
       )}
       {parsed.summary && (
         <p className="mt-1.5 text-sm text-slate-700">
-          <span className="text-slate-500">Call Summary:</span> {parsed.summary}
+          <span className="text-slate-500">{parsed.summaryLabel}:</span> {parsed.summary}
+        </p>
+      )}
+      {parsed.infoSent && (
+        <p className="mt-0.5 text-sm text-slate-700">
+          <span className="text-slate-500">Info Sent Items:</span> {parsed.infoSent}
+        </p>
+      )}
+      {parsed.admissionPolicy && (
+        <p className="mt-0.5 text-sm text-slate-700">
+          <span className="text-slate-500">Admission Policy:</span> {parsed.admissionPolicy}
         </p>
       )}
       {parsed.nextFollowup && (
@@ -280,7 +357,7 @@ function PreviousContactRow({ row }: { row: LogContactHistoryRow }) {
         <p className="mt-0.5 text-xs text-slate-500">Duration: {parsed.duration}</p>
       )}
       <p className="mt-1 text-xs text-slate-500">
-        {formatDateTimeNoComma(row.createdAt)} · {row.authorName || "—"}
+        {when} · {row.authorName || "—"}
       </p>
     </li>
   );
@@ -312,6 +389,12 @@ export function LogContactModal({
   const [lostReason, setLostReason] = useState("");
   const [followupAt, setFollowupAt] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
+  // Physical Visit → Sudden Walk-in Visit flow (screenshots 4–5).
+  const [visitMove, setVisitMove] = useState<VisitMove>("visited");
+  const [admissionPolicy, setAdmissionPolicy] = useState("");
+  const [visitDate, setVisitDate] = useState(todayISO());
+  const [visitTime, setVisitTime] = useState("11:00");
+  const [visitCampus, setVisitCampus] = useState("");
   const [context, setContext] = useState<LogContactContext | null>(null);
   const [contextError, setContextError] = useState("");
   const [formKey, setFormKey] = useState(0);
@@ -327,6 +410,11 @@ export function LogContactModal({
     setLostReason("");
     setFollowupAt("");
     setDetailsOpen(false);
+    setVisitMove("visited");
+    setAdmissionPolicy("");
+    setVisitDate(todayISO());
+    setVisitTime("11:00");
+    setVisitCampus("");
     setContext(null);
     setContextError("");
     submittedRef.current = false;
@@ -353,6 +441,22 @@ export function LogContactModal({
     }
   }, [state, open, onClose, router]);
 
+  const isVisitFlow = channel === "physical_visit" && outcome === "Sudden Walk-in Visit";
+  const summaryCopy = SUMMARY_COPY[channel];
+
+  // Drive the submitted `move` from the visit buttons while in the flow;
+  // leaving the flow falls back to the prospects-gated "stay".
+  useEffect(() => {
+    if (isVisitFlow) {
+      setMove(
+        visitMove === "visited" ? "visited" : visitMove === "admit" ? "admitted" : "visit_scheduled"
+      );
+    } else if (move === "visited" || move === "admitted") {
+      setMove("stay");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVisitFlow, visitMove]);
+
   if (!open) return null;
 
   const stage = context?.stage ?? leadStage ?? "";
@@ -372,6 +476,10 @@ export function LogContactModal({
           <input type="hidden" name="lead_id" value={leadId} />
           <input type="hidden" name="prospects" value={prospects} />
           <input type="hidden" name="move" value={move} />
+          <input type="hidden" name="admission_policy" value={admissionPolicy} />
+          <input type="hidden" name="visit_date" value={visitDate} />
+          <input type="hidden" name="visit_time" value={visitTime} />
+          <input type="hidden" name="visit_campus" value={visitCampus} />
 
           {/* Header: avatar, LOG CONTACT • N contacts, name, stage, last contact / lead age */}
           <div className="flex items-start gap-3 border-b border-slate-100 px-5 pb-4 pt-5">
@@ -431,7 +539,14 @@ export function LogContactModal({
                       id="log-channel"
                       name="channel"
                       value={channel}
-                      onChange={(e) => setChannel(e.target.value as ChannelValue)}
+                      onChange={(e) => {
+                        const next = e.target.value as ChannelValue;
+                        setChannel(next);
+                        // "Sudden Walk-in Visit" only exists for Physical Visit.
+                        if (next !== "physical_visit" && outcome === "Sudden Walk-in Visit") {
+                          setOutcome("");
+                        }
+                      }}
                       className={inputCls + " appearance-none pl-11 pr-8"}
                       required
                     >
@@ -458,22 +573,36 @@ export function LogContactModal({
                       required
                     >
                       <option value="" disabled>-- Select --</option>
-                      {OUTCOMES.map((o) => (
-                        <option key={o} value={o}>{o}</option>
+                      {OUTCOME_OPTIONS.map((o) => (
+                        <option
+                          key={o.value}
+                          value={o.value}
+                          disabled={o.needsPhysicalVisit && channel !== "physical_visit"}
+                        >
+                          {o.value}
+                        </option>
                       ))}
                     </select>
                     <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">▾</span>
                   </div>
+                  {isVisitFlow && (
+                    <p className="mt-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 text-xs font-semibold text-green-700">
+                        <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+                        Talked to student
+                      </span>
+                    </p>
+                  )}
                 </div>
               </div>
 
               <div className="mt-4">
-                <label className={labelCls} htmlFor="log-summary">Call Summary</label>
+                <label className={labelCls} htmlFor="log-summary">{summaryCopy.label}</label>
                 <textarea
                   id="log-summary"
                   name="summary"
                   rows={3}
-                  placeholder="What the student said (Bangla is fine)"
+                  placeholder={summaryCopy.placeholder}
                   className={inputCls}
                 />
               </div>
@@ -504,7 +633,111 @@ export function LogContactModal({
                 </div>
               </div>
 
-              {/* Move to stage — amber box, Prospects-gated */}
+              {/* Move to stage — Physical Visit flow (blue box, screenshots 4–5) */}
+              {isVisitFlow ? (
+                <div className="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-4">
+                  <p className="flex items-center gap-2 text-sm font-bold text-sky-800">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-500 text-white">
+                      <Icon d={TREND_UP_D} className="h-3.5 w-3.5" />
+                    </span>
+                    Move to stage
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {VISIT_MOVE_OPTIONS.map((opt) => {
+                      const selected = visitMove === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setVisitMove(opt.value)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-semibold ${
+                            selected
+                              ? "border-sky-500 bg-white text-slate-800 shadow-sm"
+                              : "border-slate-300 bg-white text-slate-700"
+                          }`}
+                          aria-pressed={selected}
+                        >
+                          <Icon d={MOVE_ICONS[opt.icon]} className="h-4 w-4" />
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {visitMove === "admit" && (
+                    <div className="mt-4 border-t border-dashed border-sky-300 pt-4">
+                      <label className={labelCls} htmlFor="log-admission-policy">Admission Policy *</label>
+                      <div className="relative">
+                        <span className="pointer-events-none absolute left-3 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md bg-blue-600 text-white">
+                          <Icon d={DOC_D} className="h-3.5 w-3.5" />
+                        </span>
+                        <select
+                          id="log-admission-policy"
+                          value={admissionPolicy}
+                          onChange={(e) => setAdmissionPolicy(e.target.value)}
+                          className={inputCls + " appearance-none pl-11 pr-8"}
+                          required
+                        >
+                          <option value="" disabled>-- Select --</option>
+                          {ADMISSION_POLICIES.map((p) => (
+                            <option key={p} value={p}>{p}</option>
+                          ))}
+                        </select>
+                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">▾</span>
+                      </div>
+                    </div>
+                  )}
+                  {visitMove === "reschedule" && (
+                    <div className="mt-4 border-t border-dashed border-sky-300 pt-4">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                        <div>
+                          <label className={labelCls} htmlFor="log-visit-date">Visit Date *</label>
+                          <input
+                            id="log-visit-date"
+                            type="date"
+                            value={visitDate}
+                            onChange={(e) => setVisitDate(e.target.value)}
+                            required
+                            className={inputCls}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls} htmlFor="log-visit-time">Visit Time *</label>
+                          <input
+                            id="log-visit-time"
+                            type="time"
+                            value={visitTime}
+                            onChange={(e) => setVisitTime(e.target.value)}
+                            required
+                            className={inputCls}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls} htmlFor="log-visit-campus">Campus *</label>
+                          <select
+                            id="log-visit-campus"
+                            value={visitCampus}
+                            onChange={(e) => setVisitCampus(e.target.value)}
+                            className={inputCls}
+                            required
+                          >
+                            <option value="" disabled>-- Select --</option>
+                            {CAMPUSES.map((c) => (
+                              <option key={c.value} value={c.value}>{c.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <p className="mt-3 text-xs text-slate-600">
+                        Reschedule keeps the lead&rsquo;s current owner, and the new visit is assigned to them.
+                      </p>
+                      <p className="mt-1 text-xs text-slate-600">
+                        Student is here now — this records today&rsquo;s visit as arrived. Pick Admit, Visited or Reschedule.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+              /* Move to stage — amber box, Prospects-gated */
               <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <p className="flex items-center gap-2 text-sm font-bold text-amber-800">
                   <span className="flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-white">
@@ -559,6 +792,7 @@ export function LogContactModal({
                   </div>
                 )}
               </div>
+              )}
 
               {/* Next Follow-up */}
               <div className="mt-4">
@@ -910,7 +1144,7 @@ export function LeadDetailActions({
             <button type="button" onClick={() => openModal("phone_call")} className={btnBlue} title="Log a call — does not dial the number">
               Call
             </button>
-            <button type="button" onClick={() => openModal("whatsapp")} className={btnGreen}>
+            <button type="button" onClick={() => openModal("whatsapp_message")} className={btnGreen}>
               WhatsApp
             </button>
           </div>

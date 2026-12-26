@@ -56,6 +56,7 @@ const TOP_LINKS: NavItem[] = [
   { href: "/work/notices", label: "Notice Board" },
   { href: "/work/knowledge", label: "Knowledge Base" },
   { href: "/links", label: "External Links" },
+  { href: "/links/mine", label: "Manage My Links" },
   { href: "/messages", label: "Messages" },
   { href: "/qr", label: "QR Code Generator" },
   { href: "/zoom", label: "Zoom Meeting" },
@@ -70,11 +71,11 @@ const SIDEBAR_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
     items: [
       { href: "/deals", label: "Deals" },
       { href: "/deals/kanban", label: "Deals Kanban" },
-      { href: "/leads/sources", label: "Lead Source" },
-      { href: "/leads/custom-fields", label: "Manage Custom Fields" },
-      { href: "/leads/labels", label: "Lead Label" },
-      { href: "/leads/import", label: "Lead Import" },
-      { href: "/leads/duplicates", label: "Lead Duplicate" },
+      { href: "/lead-admin/sources", label: "Lead Source" },
+      { href: "/lead-admin/custom-fields", label: "Manage Custom Fields" },
+      { href: "/lead-admin/labels", label: "Lead Label" },
+      { href: "/lead-admin/import", label: "Lead Import" },
+      { href: "/lead-admin/duplicates", label: "Lead Duplicate" },
     ],
   },
   {
@@ -102,6 +103,7 @@ const SIDEBAR_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
       { href: "/work/logs", label: "Work Logs" },
       { href: "/work/report", label: "Work Report" },
       { href: "/work/comments", label: "Task Comments" },
+      { href: "/work/roadmap", label: "Project Roadmap" },
     ],
   },
   {
@@ -118,6 +120,7 @@ const SIDEBAR_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
       { href: "/finance/analytics", label: "Finance Analytics" },
       { href: "/finance/calendar", label: "Finance Calendar" },
       { href: "/finance/payroll", label: "Payroll" },
+      { href: "/proposals", label: "Proposals" },
     ],
   },
   {
@@ -139,6 +142,8 @@ const SIDEBAR_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
       { href: "/monitor/analytics", label: "Analytics" },
       { href: "/monitor/screenshots", label: "Screenshots" },
       { href: "/monitor/reports", label: "Reports" },
+      { href: "/monitor/live-requests", label: "Live Support Requests" },
+      { href: "/monitor/live-chat", label: "Live Support Chat" },
     ],
   },
   {
@@ -451,6 +456,13 @@ export default function ShellNav({
                     onClick={() => setUserMenuOpen(false)}
                   >
                     Profile
+                  </Link>
+                  <Link
+                    href="/profile/security"
+                    className="block px-4 py-2 text-[13px] text-slate-700 hover:bg-slate-50"
+                    onClick={() => setUserMenuOpen(false)}
+                  >
+                    Security Settings
                   </Link>
                   <form action={logout}>
                     <button

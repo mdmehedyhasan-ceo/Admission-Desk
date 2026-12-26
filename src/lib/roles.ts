@@ -43,6 +43,11 @@ export const MODULES = [
   { id: "reports", label: "Reports" },
   { id: "settings", label: "Settings" },
   { id: "csv_import", label: "CSV Import" },
+  { id: "lead_admin", label: "Lead Admin" },
+  { id: "deals", label: "Deals" },
+  { id: "messaging", label: "SMS & Email" },
+  { id: "kpi_fees", label: "KPI & Fees" },
+  { id: "qr_links", label: "QR & Links" },
   { id: "roles_access", label: "Roles & Access" },
 ] as const;
 
@@ -154,6 +159,11 @@ export const BUILTIN_ROLES: Record<Role, RoleDefinition> = {
         "monitor_center",
         "reports",
         "settings",
+        "lead_admin",
+        "deals",
+        "messaging",
+        "kpi_fees",
+        "qr_links",
       ],
       ADMISSION_WORK
     ),
@@ -164,7 +174,7 @@ export const BUILTIN_ROLES: Record<Role, RoleDefinition> = {
     description: "Works only on their own leads and tasks. Read-only on office-wide reports.",
     builtin: true,
     matrix: workMatrix(
-      ["dashboard", "calendar", "knowledge_base", "notice_board", "events", "tickets", "work", "reports"],
+      ["dashboard", "calendar", "knowledge_base", "notice_board", "events", "tickets", "work", "reports", "deals", "messaging", "kpi_fees", "qr_links"],
       ["leads", "lead_contacts", "calls_today", "bad_contacts", "support_desk"]
     ),
   },
@@ -174,7 +184,7 @@ export const BUILTIN_ROLES: Record<Role, RoleDefinition> = {
     description: "Read-only access to dashboards, leads and reports. Cannot create, edit or delete anything.",
     builtin: true,
     matrix: workMatrix(
-      ["dashboard", "leads", "lead_contacts", "calls_today", "knowledge_base", "notice_board", "reports"],
+      ["dashboard", "leads", "lead_contacts", "calls_today", "knowledge_base", "notice_board", "reports", "qr_links"],
       []
     ),
   },

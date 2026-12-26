@@ -8,7 +8,9 @@ import { STAGE_EN_LABELS } from "./stage-labels";
 import { LeadDetailActionRow } from "./action-row";
 import { ActivityTimeline } from "./timeline";
 import { MarketingConsentCard } from "./marketing-consent";
-import { channelOf, contactChannelOf, fmtDT, isChannelNote, wholeDaysBetween } from "./helpers";
+import { AdmissionJourneyCard } from "@/components/leads/AdmissionJourneyCard";
+import { isContactLogRow, parseContactBody } from "@/components/leads/log-contact-format";
+import { fmtDT, fmtDayMonthTime, isChannelNote } from "./helpers";
 import type { LeadStage } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -20,12 +22,6 @@ export const dynamic = "force-dynamic";
 /* column/table render as "--" or an honest empty state (see the      */
 /* gaps list in the handover report).                                 */
 /* ------------------------------------------------------------------ */
-
-const CAMPUS_EN: Record<string, string> = {
-  mohakhali: "Mohakhali",
-  panthapath: "Panthapath",
-  uttara: "Uttara",
-};
 
 const LEVEL_EN: Record<string, string> = {
   Undergrad: "Undergraduate",
@@ -80,15 +76,6 @@ const TABS: { key: string; label: string; icon: string }[] = [
     label: "Consent History",
     icon: "M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z",
   },
-];
-
-const JOURNEY_STEPS: { value: string; label: string }[] = [
-  { value: "new_lead", label: "New Lead" },
-  { value: "in_contact", label: "In Contact" },
-  { value: "hot_call", label: "Hot Call" },
-  { value: "visit_scheduled", label: "Visit Scheduled" },
-  { value: "visited", label: "Visited" },
-  { value: "admitted", label: "Admitted" },
 ];
 
 /** Summary text stored after the first line of a contact-log body. */
@@ -185,13 +172,6 @@ export default async function LeadDetailPage({
     .order("created_at", { ascending: false })
     .limit(200);
 
-  const { data: visits } = await supabase
-    .from("visits")
-    .select("*")
-    .eq("lead_id", id)
-    .order("scheduled_for", { ascending: false })
-    .limit(20);
-
   const { data: admission } = await supabase
     .from("admissions")
     .select("*")
@@ -207,7 +187,6 @@ export default async function LeadDetailPage({
     .order("full_name");
 
   const allNotes = notes ?? [];
-  const allVisits = visits ?? [];
   const role = session.profile?.role ?? "viewer";
   const writable = canWrite(session);
   const isAdmin = role === "super_admin" || role === "coordinator";
@@ -232,45 +211,19 @@ export default async function LeadDetailPage({
         : "blue";
   const sourceLabel = lead.source === "web" ? "Web" : SOURCE_LABELS[lead.source as keyof typeof SOURCE_LABELS] ?? lead.source;
 
-  /* ---- Contact attempts (from the contact log) ---- */
-  // Call = Phone Call rows (kind='call') + WhatsApp Call rows (kind='note'
-  // with a [WhatsApp Call] prefix, as written by the Log Contact modal).
-  const totalCalls = allNotes.filter(
-    (n) => n.kind === "call" || contactChannelOf(n.body) === "WhatsApp Call"
-  ).length;
-  const totalMessages = allNotes.filter((n) => channelOf(n.body) !== null).length;
-  // In-person = visit rows + [In-person] contact-log rows.
-  const totalInPerson = allNotes.filter(
-    (n) => n.kind === "visit" || contactChannelOf(n.body) === "In-person"
-  ).length;
-  const contactAttempts = totalCalls + totalMessages + totalInPerson;
-  const totalVisits = allVisits.length;
+  /* ---- Admission Journey card data (screenshot 2) ---- */
+  const latestContact = allNotes.find((n) => isContactLogRow(n.kind, n.body));
+  const latestParsed = latestContact ? parseContactBody(latestContact.body) : null;
+  const latestProspect = latestParsed?.prospects ?? "";
+  const lastContactOutcome =
+    latestContact?.outcome === "Answered/Connected"
+      ? "Connected (talked)"
+      : (latestContact?.outcome ?? "");
+  const lastContactText = latestContact
+    ? `${latestParsed?.channel || "Contact"}${lastContactOutcome ? ` — ${lastContactOutcome}` : ""} · ${fmtDayMonthTime(latestContact.created_at)}`
+    : "No previous contact";
+  const journeyNextFollowup = lead.next_followup_at ? fmtDT(lead.next_followup_at) : "—";
 
-  /* ---- Stage history (parsed from the system notes Log Contact writes) ---- */
-  const stageChangeNotes = allNotes.filter(
-    (n) => n.kind === "system" && n.body.startsWith("Stage changed from ")
-  );
-  const latestStageChange = stageChangeNotes[0];
-  const stageStart = latestStageChange ? new Date(latestStageChange.created_at) : new Date(lead.created_at);
-  const daysInStage = wholeDaysBetween(stageStart, new Date());
-  const contactsInStage = allNotes.filter(
-    (n) => n.kind !== "system" && new Date(n.created_at) >= stageStart
-  ).length;
-
-  /* ---- Visits / follow-up ---- */
-  const now = new Date();
-  const nextVisit = allVisits
-    .filter((v) => v.status === "upcoming" && new Date(v.scheduled_for) >= now)
-    .sort((a, b) => new Date(a.scheduled_for).getTime() - new Date(b.scheduled_for).getTime())[0];
-  const nextFollowUp = lead.next_followup_at
-    ? fmtDT(lead.next_followup_at)
-    : isLost
-      ? "✓ No follow-up needed."
-      : "—";
-
-  const currentStepIdx = isLost
-    ? -1
-    : JOURNEY_STEPS.findIndex((s) => s.value === lead.stage);
   const hasEmail = Boolean(lead.email && lead.email.trim());
 
   const smsNotes = allNotes.filter((n) => isChannelNote(n.body, "SMS"));
@@ -464,91 +417,19 @@ export default async function LeadDetailPage({
                 <p className="text-sm text-slate-500">Not answered yet.</p>
               </Card>
 
-              {/* Admission Journey */}
-              <Card className={TOP_BORDER}>
-                <div className="flex items-center gap-2 mb-2">
-                  <CardIcon
-                    bg="bg-sky-500"
-                    d="M3 3v1.5M3 21v-6m0 0l2.77-.61a1.5 1.5 0 011.06.36l1.42 1.42a1.5 1.5 0 002.12 0l2.12-2.12a1.5 1.5 0 012.12 0l1.42 1.42a1.5 1.5 0 001.06.36L21 15m0 6V3m0 18l-6-3"
-                  />
-                  <h2 className="font-bold text-slate-900">Admission Journey</h2>
-                  <button
-                    type="button"
-                    disabled
-                    title="Editing this section is not available yet — there is no edit form."
-                    className="ml-auto inline-flex items-center gap-1 bg-white border border-slate-300 font-semibold rounded-lg px-2.5 py-1 text-xs text-slate-500 disabled:opacity-60"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-3.5 h-3.5" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
-                    </svg>
-                    Edit
-                  </button>
-                </div>
-
-                {/* Stepper */}
-                <div className="flex items-start mt-3 mb-4">
-                  {JOURNEY_STEPS.map((s, i) => {
-                    const done = currentStepIdx >= 0 && i <= currentStepIdx;
-                    return (
-                      <div key={s.value} className="flex-1 flex flex-col items-center relative">
-                        {i > 0 && (
-                          <span
-                            className={`absolute top-[7px] right-1/2 w-full h-0.5 ${currentStepIdx >= i ? "bg-blue-500" : "bg-slate-200"}`}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span
-                          className={`relative z-10 w-4 h-4 rounded-full border-2 ${
-                            done ? "bg-blue-500 border-blue-500" : "bg-white border-slate-300"
-                          }`}
-                        />
-                        <span className={`text-[11px] mt-1.5 text-center leading-tight ${done ? "text-slate-700 font-semibold" : "text-slate-400"}`}>
-                          {s.label}
-                        </span>
-                      </div>
-                    );
-                  })}
-                  {isLost && (
-                    <span className="ml-2 mt-0.5 inline-flex items-center gap-1 text-xs font-semibold rounded-full px-2 py-0.5 bg-slate-100 text-slate-700 whitespace-nowrap">
-                      <svg viewBox="0 0 24 24" fill="currentColor" className="w-3 h-3" aria-hidden="true">
-                        <path d="M12 2a10 10 0 100 20 10 10 0 000-20zm4.3 13.3a1 1 0 01-1.4 1.4L12 13.8l-2.9 2.9a1 1 0 01-1.4-1.4l2.9-2.9-2.9-2.9a1 1 0 011.4-1.4L12 10.2l2.9-2.9a1 1 0 011.4 1.4L13.4 11.4l2.9 2.9z" />
-                      </svg>
-                      Lost
-                    </span>
-                  )}
-                </div>
-
-                <dl>
-                  <FieldRow label="Deal">{lead.name}</FieldRow>
-                  <FieldRow label="Pipeline">
-                    <Badge tone="slate">Default Pipeline</Badge>
-                  </FieldRow>
-                  <FieldRow label="In This Stage">
-                    {daysInStage} day(s) • {contactsInStage} contact(s)
-                  </FieldRow>
-                  <FieldRow label="Assigned Campus">
-                    {lead.campus ? CAMPUS_EN[lead.campus] ?? lead.campus : "--"}
-                  </FieldRow>
-                  <FieldRow label="Campus Visit">
-                    {nextVisit ? fmtDT(nextVisit.scheduled_for) : "--"}
-                  </FieldRow>
-                  <FieldRow label="Visits">{totalVisits > 0 ? String(totalVisits) : "--"}</FieldRow>
-                  <FieldRow label="Next Follow-up">{nextFollowUp}</FieldRow>
-                  <FieldRow label={`Contact Attempts (${contactAttempts})`}>
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone="blue">Call {totalCalls}</Badge>
-                      <Badge tone="blue">Message {totalMessages}</Badge>
-                      <Badge tone="purple">In-person {totalInPerson}</Badge>
-                    </span>
-                  </FieldRow>
-                </dl>
-                {lead.lost_reason && (
-                  <p className="text-sm mt-3">
-                    <span className="text-slate-500">Lost Reason: </span>
-                    <span className="font-semibold">{lead.lost_reason}</span>
-                  </p>
-                )}
-              </Card>
+              {/* Admission Journey — editable card (screenshot 2) */}
+              <AdmissionJourneyCard
+                leadId={lead.id}
+                leadName={lead.name}
+                leadStage={lead.stage as LeadStage}
+                isLost={isLost}
+                lastContactText={lastContactText}
+                prospect={latestProspect}
+                nextFollowupText={journeyNextFollowup}
+                campus={lead.campus ?? null}
+                lostReason={lead.lost_reason ?? null}
+                writable={writable}
+              />
             </div>
           </div>
 

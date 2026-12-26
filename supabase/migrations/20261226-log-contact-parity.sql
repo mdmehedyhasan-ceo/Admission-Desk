@@ -16,7 +16,7 @@
 -- --------------------------------------------------------------------------
 alter table public.lead_notes
   add column if not exists channel text
-    check (channel in ('phone_call','whatsapp_call','whatsapp','sms','email','in_person','note')),
+    check (channel in ('phone_call','whatsapp_call','whatsapp_message','sms','email','physical_visit')),
   add column if not exists prospects text
     check (prospects in ('positive','maybe','negative','declined')),
   add column if not exists call_summary text not null default '',
@@ -34,8 +34,9 @@ alter table public.lead_notes
 -- --------------------------------------------------------------------------
 -- alter table public.lead_notes drop constraint lead_notes_kind_check;
 -- alter table public.lead_notes add constraint lead_notes_kind_check
---   check (kind in ('call','phone_call','whatsapp_call','whatsapp','sms',
---                   'email','in_person','note','visit','followup','system'));
+--   check (kind in ('call','phone_call','whatsapp_call','whatsapp_message',
+--                   'sms','email','physical_visit','note','visit','followup',
+--                   'system'));
 
 -- --------------------------------------------------------------------------
 -- 3. Backfill sketch (run only after 1. is applied, and only after a
@@ -46,10 +47,12 @@ alter table public.lead_notes
 -- set channel = case
 --     when body like '[Phone Call]%' then 'phone_call'
 --     when body like '[WhatsApp Call]%' then 'whatsapp_call'
---     when body like '[WhatsApp]%' then 'whatsapp'
+--     when body like '[WhatsApp Message]%' then 'whatsapp_message'
+--     when body like '[WhatsApp]%' then 'whatsapp_message'
 --     when body like '[SMS]%' then 'sms'
 --     when body like '[Email]%' then 'email'
---     when body like '[In-person]%' then 'in_person'
+--     when body like '[Physical Visit]%' then 'physical_visit'
+--     when body like '[In-person]%' then 'physical_visit'
 --     when body like '[Note]%' then 'note'
 --     when body like '[Call]%' then 'phone_call'
 --     else null end,

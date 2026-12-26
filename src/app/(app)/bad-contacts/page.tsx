@@ -302,11 +302,10 @@ export default async function BadContactsPage({
           unreachable — find another way to reach them, then hand back to the
           owner.
         </p>
-        <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          Note: “Unreachable” cannot be logged from Log Contact yet — it is
-          not one of the outcomes in the Log Contact modal, so it only
-          appears on older or legacy rows. Ask for it to be added to the
-          outcomes list if it is needed going forward.
+        <p className="mt-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+          “Unreachable”, “Wrong number” and “Switched off” are all loggable
+          outcomes in Log Contact — a lead leaves this list as soon as a newer
+          call is logged with a different outcome.
         </p>
 
         {pageRows.length === 0 ? (

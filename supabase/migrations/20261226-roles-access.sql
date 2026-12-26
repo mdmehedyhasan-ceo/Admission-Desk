@@ -75,7 +75,7 @@ on conflict (key) do nothing;
 
 -- 5. Seed the built-in matrices — copied EXACTLY from BUILTIN_ROLES.
 --    Columns: (role_id, module, can_view, can_create, can_edit, can_delete).
---    super_admin: all access on all 24 modules.
+--    super_admin: all access on all 29 modules.
 insert into public.role_permissions (role_id, module, can_view, can_create, can_edit, can_delete) values
   ('00000000-0000-0000-0000-000000000001', 'dashboard', true, true, true, true),
   ('00000000-0000-0000-0000-000000000001', 'calendar', true, true, true, true),
@@ -100,6 +100,11 @@ insert into public.role_permissions (role_id, module, can_view, can_create, can_
   ('00000000-0000-0000-0000-000000000001', 'reports', true, true, true, true),
   ('00000000-0000-0000-0000-000000000001', 'settings', true, true, true, true),
   ('00000000-0000-0000-0000-000000000001', 'csv_import', true, true, true, true),
+  ('00000000-0000-0000-0000-000000000001', 'lead_admin', true, true, true, true),
+  ('00000000-0000-0000-0000-000000000001', 'deals', true, true, true, true),
+  ('00000000-0000-0000-0000-000000000001', 'messaging', true, true, true, true),
+  ('00000000-0000-0000-0000-000000000001', 'kpi_fees', true, true, true, true),
+  ('00000000-0000-0000-0000-000000000001', 'qr_links', true, true, true, true),
   ('00000000-0000-0000-0000-000000000001', 'roles_access', true, true, true, true)
 on conflict (role_id, module) do nothing;
 
@@ -122,7 +127,7 @@ insert into public.role_permissions (role_id, module, can_view, can_create, can_
   ('00000000-0000-0000-0000-000000000002', 'tickets', true, false, false, false),
   ('00000000-0000-0000-0000-000000000002', 'events', true, false, false, false),
   ('00000000-0000-0000-0000-000000000002', 'notice_board', true, false, false, false),
-  ('00000000-0000-0000-000000000002', 'knowledge_base', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000002', 'knowledge_base', true, false, false, false),
   ('00000000-0000-0000-0000-000000000002', 'recruit', true, false, false, false),
   ('00000000-0000-0000-0000-000000000002', 'biometric', true, false, false, false),
   ('00000000-0000-0000-0000-000000000002', 'performance', true, false, false, false),
@@ -130,6 +135,11 @@ insert into public.role_permissions (role_id, module, can_view, can_create, can_
   ('00000000-0000-0000-0000-000000000002', 'reports', true, false, false, false),
   ('00000000-0000-0000-0000-000000000002', 'settings', true, false, false, false),
   ('00000000-0000-0000-0000-000000000002', 'csv_import', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000002', 'lead_admin', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000002', 'deals', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000002', 'messaging', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000002', 'kpi_fees', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000002', 'qr_links', true, false, false, false),
   ('00000000-0000-0000-0000-000000000002', 'roles_access', false, false, false, false)
 on conflict (role_id, module) do nothing;
 
@@ -139,29 +149,34 @@ on conflict (role_id, module) do nothing;
 -- support_desk; nothing else.
 insert into public.role_permissions (role_id, module, can_view, can_create, can_edit, can_delete) values
   ('00000000-0000-0000-0000-000000000003', 'dashboard', true, false, false, false),
-  ('00000000-0000-0000-000000000003', 'calendar', true, false, false, false),
-  ('00000000-0000-0000-000000000003', 'leads', true, true, true, false),
-  ('00000000-0000-0000-000000000003', 'lead_contacts', true, true, true, false),
-  ('00000000-0000-0000-000000000003', 'calls_today', true, true, true, false),
-  ('00000000-0000-0000-000000000003', 'bad_contacts', true, true, true, false),
-  ('00000000-0000-0000-000000000003', 'tl_desk', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'support_desk', true, true, true, false),
-  ('00000000-0000-0000-000000000003', 'officer_duty', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'hr', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'finance', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'work', true, false, false, false),
-  ('00000000-0000-0000-000000000003', 'tickets', true, false, false, false),
-  ('00000000-0000-0000-000000000003', 'events', true, false, false, false),
-  ('00000000-0000-0000-000000000003', 'notice_board', true, false, false, false),
-  ('00000000-0000-0000-000000000003', 'knowledge_base', true, false, false, false),
-  ('00000000-0000-0000-000000000003', 'recruit', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'biometric', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'performance', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'monitor_center', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'reports', true, false, false, false),
-  ('00000000-0000-0000-000000000003', 'settings', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'csv_import', false, false, false, false),
-  ('00000000-0000-0000-000000000003', 'roles_access', false, false, false, false)
+  ('00000000-0000-0000-0000-000000000003', 'calendar', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'leads', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000003', 'lead_contacts', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000003', 'calls_today', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000003', 'bad_contacts', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000003', 'tl_desk', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'support_desk', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000003', 'officer_duty', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'hr', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'finance', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'work', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'tickets', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'events', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'notice_board', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'knowledge_base', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'recruit', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'biometric', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'performance', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'monitor_center', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'reports', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'settings', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'csv_import', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'lead_admin', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'deals', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'messaging', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'kpi_fees', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'qr_links', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000003', 'roles_access', false, false, false, false)
 on conflict (role_id, module) do nothing;
 
 -- viewer: view-only on dashboard / leads / lead_contacts / calls_today /
@@ -169,28 +184,33 @@ on conflict (role_id, module) do nothing;
 insert into public.role_permissions (role_id, module, can_view, can_create, can_edit, can_delete) values
   ('00000000-0000-0000-0000-000000000004', 'dashboard', true, false, false, false),
   ('00000000-0000-0000-0000-000000000004', 'calendar', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'leads', true, false, false, false),
-  ('00000000-0000-0000-000000000004', 'lead_contacts', true, false, false, false),
-  ('00000000-0000-0000-000000000004', 'calls_today', true, false, false, false),
-  ('00000000-0000-0000-000000000004', 'bad_contacts', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'tl_desk', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'support_desk', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'officer_duty', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'hr', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'finance', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'work', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'tickets', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'events', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'notice_board', true, false, false, false),
-  ('00000000-0000-0000-000000000004', 'knowledge_base', true, false, false, false),
-  ('00000000-0000-0000-000000000004', 'recruit', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'biometric', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'performance', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'monitor_center', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'reports', true, false, false, false),
-  ('00000000-0000-0000-000000000004', 'settings', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'csv_import', false, false, false, false),
-  ('00000000-0000-0000-000000000004', 'roles_access', false, false, false, false)
+  ('00000000-0000-0000-0000-000000000004', 'leads', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'lead_contacts', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'calls_today', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'bad_contacts', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'tl_desk', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'support_desk', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'officer_duty', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'hr', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'finance', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'work', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'tickets', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'events', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'notice_board', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'knowledge_base', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'recruit', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'biometric', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'performance', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'monitor_center', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'reports', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'settings', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'csv_import', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'lead_admin', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'deals', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'messaging', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'kpi_fees', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'qr_links', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000004', 'roles_access', false, false, false, false)
 on conflict (role_id, module) do nothing;
 
 -- ---------------------------------------------------------------------------
