@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Card } from "@/components/ui";
+import { MONTHLY_ADMISSION_TARGET as TEAM_MONTHLY_ADMISSION_TARGET } from "@/lib/constants";
 import type { DeskProps } from "./desk-data";
 import { deskHref } from "./deskShared";
 import {
@@ -99,8 +100,8 @@ function StatTile({
   );
 }
 
-export default async function DeskToday({ session, teamScope, sp }: DeskProps) {
-  const data = await fetchDeskData(session, teamScope);
+export default async function DeskToday({ session, teamScope, sp, member }: DeskProps) {
+  const data = await fetchDeskData(session, teamScope, member);
   const dview = spStr(sp, "dview") === "filtered" ? "filtered" : "today";
 
   // Filtered view: only the My Calls filter params the page URL itself
@@ -124,7 +125,10 @@ export default async function DeskToday({ session, teamScope, sp }: DeskProps) {
     dview === "filtered" && hasFilter
       ? { ...data, activeLeads: filteredLeads }
       : data;
-  const cards = deskCardCounts(scopedData);
+  // A member view drills down into that member's list in My Calls; a
+  // team view with no member keeps the plain team links.
+  const extraQuery = member ? `owner=${member.id}` : undefined;
+  const cards = deskCardCounts(scopedData, extraQuery);
   const filterQs = new URLSearchParams();
   if (fSource) filterQs.set("source", fSource);
   if (fProgram) filterQs.set("program", fProgram);
@@ -140,9 +144,14 @@ export default async function DeskToday({ session, teamScope, sp }: DeskProps) {
 
   const admittedTodayCount = data.admittedToday.length;
   const admittedMonth = data.admittedMonth;
+  // Whole-team view tracks against the stored TEAM target (64); a single
+  // member (or the own view) tracks against the individual My Performance
+  // target (40) — same rule as DeskProgress.
+  const monthTarget =
+    member || !teamScope ? MONTHLY_ADMISSION_TARGET : TEAM_MONTHLY_ADMISSION_TARGET;
   const monthProgress =
-    MONTHLY_ADMISSION_TARGET > 0
-      ? Math.min(100, Math.round((admittedMonth / MONTHLY_ADMISSION_TARGET) * 100))
+    monthTarget > 0
+      ? Math.min(100, Math.round((admittedMonth / monthTarget) * 100))
       : 0;
   const callsWithDuration = data.todaysLogs.filter(
     (n) => n.kind === "call" && /Duration: \d+ min/.test(n.body)
@@ -151,6 +160,12 @@ export default async function DeskToday({ session, teamScope, sp }: DeskProps) {
     callsWithDuration > 0
       ? Math.round(data.talkMinutesToday / callsWithDuration)
       : 0;
+
+  // Under a TL Desk member selection the cards show that member's work,
+  // so the heading names them; otherwise it is the viewer's own work.
+  const todayHeading = member
+    ? `${member.name}'s work for today`
+    : "Your work for today";
 
   return (
     <div className="space-y-4">
@@ -165,7 +180,7 @@ export default async function DeskToday({ session, teamScope, sp }: DeskProps) {
                 : "text-slate-300 hover:text-white"
             }`}
           >
-            Your work for today
+            {todayHeading}
           </Link>
           <Link
             href={deskHref(sp, { dview: "filtered" })}
@@ -183,7 +198,7 @@ export default async function DeskToday({ session, teamScope, sp }: DeskProps) {
           Today · {formatWeekdayDate(data.bounds.todayStart)}
         </p>
         <h2 className="text-lg font-bold text-slate-900 mt-1">
-          {dview === "filtered" ? "Filtered view" : "Your work for today"}
+          {dview === "filtered" ? "Filtered view" : todayHeading}
         </h2>
         <p className="text-sm text-slate-600 mt-0.5 max-w-2xl">
           Start your day here. Today&apos;s follow-ups and visits, plus
@@ -249,7 +264,11 @@ export default async function DeskToday({ session, teamScope, sp }: DeskProps) {
             );
           })}
           <Link
-            href="/handovers?tab=today"
+            href={
+              member
+                ? `/handovers?tab=today&owner=${member.id}`
+                : "/handovers?tab=today"
+            }
             className="bg-white rounded-xl border border-slate-200 hover:border-blue-300 hover:shadow-sm p-4 block"
           >
             <span className="inline-flex w-9 h-9 rounded-lg bg-violet-500 text-white items-center justify-center text-lg font-bold">
@@ -315,7 +334,7 @@ export default async function DeskToday({ session, teamScope, sp }: DeskProps) {
               No daily target set
             </p>
             <p className="text-xs text-slate-500">
-              {admittedMonth} of {MONTHLY_ADMISSION_TARGET} this period
+              {admittedMonth} of {monthTarget} this period
             </p>
           </div>
         </div>

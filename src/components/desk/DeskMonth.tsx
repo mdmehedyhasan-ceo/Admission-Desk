@@ -53,9 +53,10 @@ function formatAvg(totalMinutes: number, calls: number): string {
   return `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
-export default async function DeskMonth({ session, teamScope, sp }: DeskProps) {
+export default async function DeskMonth({ session, teamScope, sp, member }: DeskProps) {
   const range = parseDeskRange(sp);
-  const officerName = session.profile?.full_name ?? "";
+  const officerName = member?.name ?? session.profile?.full_name ?? "";
+  const memberScoped = !!member;
   const nowIso = new Date().toISOString();
   const supabase = await createServerSupabase();
 
@@ -95,7 +96,8 @@ export default async function DeskMonth({ session, teamScope, sp }: DeskProps) {
     .gte("next_followup_at", range.startTs)
     .lte("next_followup_at", nowIso)
     .not("stage", "in", '("admitted","rejected_lost")');
-  if (!teamScope) dueQ = dueQ.eq("owner_id", session.authId);
+  if (memberScoped) dueQ = dueQ.eq("owner_id", member.id);
+  else if (!teamScope) dueQ = dueQ.eq("owner_id", session.authId);
   const { count: dueThisMonth } = await dueQ;
 
   // Visits completed this month.
@@ -105,7 +107,8 @@ export default async function DeskMonth({ session, teamScope, sp }: DeskProps) {
     .in("status", ["visited", "admitted"])
     .gte("scheduled_for", range.startTs)
     .lte("scheduled_for", range.endTs);
-  if (!teamScope) visitsQ = visitsQ.eq("assigned_officer_id", session.authId);
+  if (memberScoped) visitsQ = visitsQ.eq("assigned_officer_id", member.id);
+  else if (!teamScope) visitsQ = visitsQ.eq("assigned_officer_id", session.authId);
   const { count: visitsCompleted } = await visitsQ;
 
   // Admissions this month.
@@ -116,7 +119,7 @@ export default async function DeskMonth({ session, teamScope, sp }: DeskProps) {
     .lte("admitted_on", range.endISO)
     .limit(1000);
   let admissions = (admissionsRaw ?? []) as { id: string; followup_by: string }[];
-  if (!teamScope) admissions = admissions.filter((a) => a.followup_by === officerName);
+  if (memberScoped || !teamScope) admissions = admissions.filter((a) => a.followup_by === officerName);
   const admissionsCount = admissions.length;
 
   return (

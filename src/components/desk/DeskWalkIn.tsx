@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { Card, StatCard } from "@/components/ui";
-import { parseDeskRange, type DeskProps } from "./deskShared";
+import { parseDeskRange, dhakaDateISO, type DeskProps } from "./deskShared";
 
 /* ------------------------------------------------------------------ */
 /* §8 — Walk-in Today (OFFICER-ONLY).                                  */
@@ -37,11 +37,10 @@ import { parseDeskRange, type DeskProps } from "./deskShared";
 /* - "Manage Duty" links to /duty, which DOES exist (Officer Duty).    */
 /* ------------------------------------------------------------------ */
 
+/** Dhaka date ("YYYY-MM-DD") of a timestamp — a walk-in at 01:00 Dhaka
+    is the next day, even though it is still the previous day in UTC. */
 function localISO(value: string): string {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "";
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  return dhakaDateISO(new Date(value));
 }
 
 /** 1st of the month after the YYYY-MM-DD date given. */
@@ -61,28 +60,37 @@ type WalkinVisit = {
   assigned_officer_id: string | null;
 };
 
-export default async function DeskWalkIn({ session, teamScope, sp }: DeskProps) {
-  // Officer-only: the counselor desk has no walk-in sections.
-  if (session.profile?.role === "counselor") return null;
+export default async function DeskWalkIn({ session, teamScope, sp, member }: DeskProps) {
+  // Officer-only: the counselor desk has no walk-in sections. Under a
+  // member selection the gate follows the member, not the viewer — a
+  // Super Admin / Coordinator viewing a counselor member sees nothing,
+  // and viewing an officer member sees that officer's walk-ins.
+  const memberScoped = !!member;
+  const isCounselor =
+    member?.role !== undefined
+      ? member.role === "counselor"
+      : session.profile?.role === "counselor";
+  if (isCounselor) return null;
 
   const range = parseDeskRange(sp);
   const todayISO = range.endISO; // today, local time
   const monthStartISO = range.startISO; // 1st of the current month
   const monthEndISO = nextMonthISO(monthStartISO);
-  const officerName = session.profile?.full_name ?? "";
+  const officerName = member?.name ?? session.profile?.full_name ?? "";
   const supabase = await createServerSupabase();
 
   // Walk-in leads (source = walk_in).
   const { data: walkinLeadsRaw } = await supabase
     .from("leads")
-    .select("id, created_at, re_enquiry_count")
+    .select("id, created_at, re_enquiry_count, owner_id")
     .eq("source", "walk_in")
     .limit(1000);
-  const walkinLeads = (walkinLeadsRaw ?? []) as {
+  const walkinLeads = ((walkinLeadsRaw ?? []) as {
     id: string;
     created_at: string;
     re_enquiry_count: number;
-  }[];
+    owner_id: string | null;
+  }[]).filter((l) => !memberScoped || l.owner_id === member.id);
   const leadById = new Map(walkinLeads.map((l) => [l.id, l]));
   const leadIds = walkinLeads.map((l) => l.id);
 
@@ -98,9 +106,11 @@ export default async function DeskWalkIn({ session, teamScope, sp }: DeskProps) 
     todays = ((visitsRaw ?? []) as WalkinVisit[]).filter(
       (v) =>
         localISO(v.scheduled_for) === todayISO &&
-        (teamScope ||
-          v.assigned_officer_id === null ||
-          v.assigned_officer_id === session.authId)
+        (memberScoped
+          ? v.assigned_officer_id === null || v.assigned_officer_id === member.id
+          : teamScope ||
+            v.assigned_officer_id === null ||
+            v.assigned_officer_id === session.authId)
     );
   }
 
@@ -144,7 +154,7 @@ export default async function DeskWalkIn({ session, teamScope, sp }: DeskProps) 
     followup_by: string;
     source?: string | null;
   }[];
-  if (!teamScope) admissions = admissions.filter((a) => a.followup_by === officerName);
+  if (memberScoped || !teamScope) admissions = admissions.filter((a) => a.followup_by === officerName);
   const admLeadIds = [...new Set(admissions.map((a) => a.lead_id).filter((x): x is string => !!x))];
   const admLeadSource = new Map<string, string>();
   if (admLeadIds.length > 0) {

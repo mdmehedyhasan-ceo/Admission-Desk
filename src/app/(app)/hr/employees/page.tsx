@@ -35,9 +35,10 @@ export default async function EmployeesPage({
   const q = (params.q ?? "").trim();
   const supabase = await createServerSupabase();
 
-  // 1) Employee directory (public.employees). The migration that creates this
-  // table is proposal-only and has not been run yet, so this query is expected
-  // to fail until then — see the fallback below.
+  // 1) Employee directory (public.employees). The migration that creates
+  // this table was run live on 2026-12-26 (verified: 14 rows). The query
+  // below is still guarded — on a fresh install without the table it
+  // fails and the fallback below takes over.
   let directoryQuery = supabase
     .from("employees")
     .select(

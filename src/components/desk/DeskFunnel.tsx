@@ -18,6 +18,8 @@ import {
   fmtDeltaDays,
   median,
   wholeDaysBetween,
+  dhakaDayIndex,
+  dhakaDayStartTs,
   type DeskProps,
 } from "./deskShared";
 
@@ -161,11 +163,10 @@ interface FunnelResult {
   series: (number[] | null)[];
 }
 
+/** Whole-day index of a timestamp's Dhaka date relative to the range
+    start (Dhaka-midnight instant); -1 when unparseable. */
 function dayIndex(iso: string, rangeStart: Date): number {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return -1;
-  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  return Math.round((day - rangeStart.getTime()) / 86400000);
+  return dhakaDayIndex(iso, rangeStart);
 }
 
 function computeFunnel(
@@ -320,11 +321,13 @@ const STEP_LABELS = [
   "Admitted",
 ];
 
-export default async function DeskFunnel({ session, teamScope, sp }: DeskProps) {
+export default async function DeskFunnel({ session, teamScope, sp, member }: DeskProps) {
   const range = parseDeskRange(sp);
   const filters = parseDeskFilters(sp);
   const supabase = await createServerSupabase();
-  const officerName = session.profile?.full_name ?? "";
+  const officerName = member?.name ?? session.profile?.full_name ?? "";
+  // Member scope (TL Desk ?show=) overrides the team / session rules.
+  const memberScoped = !!member;
 
   // Leads created across [prevStart .. end] so the current and the
   // previous period come from one query; walk-ins excluded throughout.
@@ -332,12 +335,13 @@ export default async function DeskFunnel({ session, teamScope, sp }: DeskProps) 
     .from("leads")
     .select("id, stage, source, program, program_level, campus, temperature, created_at, owner_id")
     .neq("source", "walk_in")
-    .gte("created_at", `${range.prevStartISO}T00:00:00`)
+    .gte("created_at", dhakaDayStartTs(range.prevStartISO))
     .lte("created_at", range.endTs)
     .order("created_at")
     .limit(10000);
   let scopedLeads = (leadsRaw ?? []) as (FunnelLead & { owner_id: string | null })[];
-  if (!teamScope) scopedLeads = scopedLeads.filter((l) => l.owner_id === session.authId);
+  if (memberScoped) scopedLeads = scopedLeads.filter((l) => l.owner_id === member.id);
+  else if (!teamScope) scopedLeads = scopedLeads.filter((l) => l.owner_id === session.authId);
 
   // Filter dropdown options come from the range+scope set, before the
   // dsource/dprogram/dlevel/dstage/dcampus filters are applied.
@@ -353,14 +357,24 @@ export default async function DeskFunnel({ session, teamScope, sp }: DeskProps) 
     (!filters.dstage || l.stage === filters.dstage) &&
     (!filters.dcampus || (l.campus ?? "") === filters.dcampus);
 
+  // Numeric window checks: range bounds are Dhaka-midnight UTC
+  // instants, so string comparison against "+00:00" timestamps would
+  // misplace the 6 hours after UTC midnight.
+  const createdMs = (iso: string) => new Date(iso).getTime();
+  const inMs = (iso: string, s: number, e: number) => {
+    const t = createdMs(iso);
+    return t >= s && t <= e;
+  };
+  const curStartMs = range.start.getTime();
+  const curEndMs = range.end.getTime() + 86400000 - 1;
+  const prevStartMs = range.prevStart.getTime();
+  const prevEndMs = range.prevEnd.getTime() + 86400000 - 1;
+
   const cohort = scopedLeads.filter(
-    (l) => l.created_at >= range.startTs && l.created_at <= range.endTs && inFilters(l)
+    (l) => inMs(l.created_at, curStartMs, curEndMs) && inFilters(l)
   );
   const prevCohort = scopedLeads.filter(
-    (l) =>
-      l.created_at >= `${range.prevStartISO}T00:00:00` &&
-      l.created_at <= `${range.prevEndISO}T23:59:59` &&
-      inFilters(l)
+    (l) => inMs(l.created_at, prevStartMs, prevEndMs) && inFilters(l)
   );
 
   const cohortIds = new Set([...cohort, ...prevCohort].map((l) => l.id));
@@ -372,11 +386,14 @@ export default async function DeskFunnel({ session, teamScope, sp }: DeskProps) 
   const { data: notesRaw } = await supabase
     .from("lead_notes")
     .select("id, lead_id, kind, body, author_id, created_at")
-    .gte("created_at", `${range.prevStartISO}T00:00:00`)
+    .gte("created_at", dhakaDayStartTs(range.prevStartISO))
     .order("created_at", { ascending: true })
     .limit(20000);
   let notes = (notesRaw ?? []) as FunnelNote[];
-  if (!teamScope) notes = notes.filter((n) => n.author_id === session.authId);
+  // Non-team viewers see only logs they authored; a member view sees
+  // only logs that member authored (home/page.tsx rule).
+  if (memberScoped) notes = notes.filter((n) => n.author_id === member.id);
+  else if (!teamScope) notes = notes.filter((n) => n.author_id === session.authId);
 
   const { data: visitsRaw } = await supabase
     .from("visits")
@@ -403,7 +420,7 @@ export default async function DeskFunnel({ session, teamScope, sp }: DeskProps) 
   const admissions = admissionsAll.filter(
     (a) =>
       (a.lead_id && cohortIds.has(a.lead_id)) ||
-      (!a.lead_id && !teamScope && a.followup_by === officerName)
+      (!a.lead_id && (memberScoped || !teamScope) && a.followup_by === officerName)
   );
 
   const current = computeFunnel(cohort, notes, visits, bookings, admissions, range.start, range.days);
@@ -437,8 +454,8 @@ export default async function DeskFunnel({ session, teamScope, sp }: DeskProps) 
     const scopedIds = new Set(scopedLeads.map((l) => l.id));
     for (const a of admissionsAll) {
       if (a.admitted_on < fromISO || a.admitted_on > toISO) continue;
-      if (!teamScope && a.lead_id && !scopedIds.has(a.lead_id)) continue;
-      if (!teamScope && !a.lead_id && a.followup_by !== officerName) continue;
+      if ((memberScoped || !teamScope) && a.lead_id && !scopedIds.has(a.lead_id)) continue;
+      if ((memberScoped || !teamScope) && !a.lead_id && a.followup_by !== officerName) continue;
       const created = a.lead_id ? leadCreatedAt.get(a.lead_id) : undefined;
       if (!created) continue;
       ds.push(wholeDaysBetween(created, a.admitted_on));

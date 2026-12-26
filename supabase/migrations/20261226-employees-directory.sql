@@ -1,5 +1,10 @@
--- Employees directory (proposal only — DO NOT run against the live
--- database until the coordinator approves it).
+-- Employees directory.
+--
+-- RUN LIVE on 2026-12-26 (16:33–16:39) via the Supabase SQL Editor and
+-- verified: 14 rows (employee codes 00001–00014). The header below that
+-- once said "proposal only" is outdated — do NOT run this file again
+-- against the live database (the seed uses ON CONFLICT DO NOTHING, so a
+-- re-run would be harmless, but it is unnecessary).
 --
 -- This is a DIRECTORY, not logins. It exists because public.profiles.id
 -- is `uuid primary key references auth.users (id)` and profiles.mobile

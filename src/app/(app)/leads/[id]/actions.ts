@@ -3,8 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite, type SessionUser } from "@/lib/auth";
+import { isValidMobile, normaliseMobile, phoneDedupeKey } from "@/lib/format";
 import { canAdmit } from "@/lib/can-admit";
-import { LOST_REASONS } from "@/lib/constants";
+import { LOST_REASONS, PROGRAMS, SOURCE_LABELS } from "@/lib/constants";
 import type { LeadStage } from "@/lib/types";
 import { STAGE_EN_LABELS } from "./stage-labels";
 import {
@@ -872,7 +873,7 @@ export async function getLogContactContext(
   };
 }
 
-/** Save the Admission Journey panel: prospect rating + assigned campus. */
+/** Save the Admission Journey panel: prospect rating + assigned campus + next follow-up. */
 export async function updateAdmissionJourney(
   _prevState: LeadDetailActionResult & { warning?: string },
   formData: FormData
@@ -884,7 +885,12 @@ export async function updateAdmissionJourney(
   const leadId = String(formData.get("lead_id") ?? "");
   const prospects = String(formData.get("prospects") ?? "").toLowerCase();
   const campusRaw = String(formData.get("campus") ?? "").toLowerCase();
+  const followupRaw = String(formData.get("next_followup_at") ?? "");
+  const followupAt = parseDateTimeLocal(followupRaw);
   if (!leadId) return { ok: false, error: "Lead is missing." };
+  if (!followupAt) {
+    return { ok: false, error: "Please pick a next follow-up date and time." };
+  }
   if (prospects && !PROSPECTS.includes(prospects as (typeof PROSPECTS)[number])) {
     return { ok: false, error: "Please select a valid prospect rating." };
   }
@@ -895,7 +901,7 @@ export async function updateAdmissionJourney(
   const supabase = await createServerSupabase();
   const { data: lead } = await supabase
     .from("leads")
-    .select("id, owner_id, campus")
+    .select("id, owner_id, campus, next_followup_at")
     .eq("id", leadId)
     .single();
   if (!lead) return { ok: false, error: "Lead not found." };
@@ -904,10 +910,12 @@ export async function updateAdmissionJourney(
   }
 
   // Assigned Campus lives on leads.campus today, so it saves immediately.
+  // Next Follow-up lives on leads.next_followup_at — the same column the
+  // desk/home overdue and today-follow-up logic reads.
   const campus = campusRaw || null;
   const { error: campusError } = await supabase
     .from("leads")
-    .update({ campus, updated_at: new Date().toISOString() })
+    .update({ campus, next_followup_at: followupAt, updated_at: new Date().toISOString() })
     .eq("id", leadId);
   if (campusError) {
     return { ok: false, error: "Campus could not be saved: " + campusError.message };
@@ -921,6 +929,17 @@ export async function updateAdmissionJourney(
       body: campus
         ? `Assigned campus changed to ${campus}.`
         : "Assigned campus cleared.",
+      outcome: "",
+    });
+  }
+  const oldFollowup = lead.next_followup_at ? new Date(lead.next_followup_at).getTime() : null;
+  if (oldFollowup !== new Date(followupAt).getTime()) {
+    await supabase.from("lead_notes").insert({
+      lead_id: leadId,
+      author_id: session.authId,
+      author_name: session.profile?.full_name ?? "",
+      kind: "system",
+      body: `Next follow-up changed to ${followupRaw.replace("T", " ")}.`,
       outcome: "",
     });
   }
@@ -1223,4 +1242,547 @@ export async function scheduleVisit(
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/visits");
   return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* Edit forms for the lead detail cards (2026-12-27, Task 1).          */
+/*                                                                     */
+/* updateStudentContact — Student & Contact card. Live columns        */
+/* (name, mobile, mobile_digits, email, source, owner_id/owner_name)  */
+/* save immediately. Three fields live only in proposal-only          */
+/* migrations, so each is attempted in its own update and, when the   */
+/* column is missing, reported as a warning instead of failing the    */
+/* save (same pattern as updateAdmissionJourney's prospect warning):   */
+/*   guardian name/phone -> leads.parent_name / parent_phone          */
+/*     (20261225-databrandix-parity.sql §1)                            */
+/*   WhatsApp toggle -> leads.whatsapp_on_mobile                      */
+/*     (20261226-add-lead-parity.sql)                                 */
+/*   referrer -> leads.referrer_name                                  */
+/*     (20261226-lead-detail-parity.sql §2), falling back to           */
+/*     admissions.referred_by when an admissions row exists.          */
+/* A warning is only added when the user actually typed a value that  */
+/* could not be saved — an empty field fails silently.                */
+/*                                                                     */
+/* updateCareerAnswers — Career & University card. The card has no    */
+/* backing model at all (no columns, no questionnaire table), so it   */
+/* stores free-form question/answer pairs in the proposal-only table  */
+/* public.lead_career_answers                                         */
+/* (supabase/migrations/20261227-lead-career-answers.sql, NOT run).   */
+/* Until that migration is applied the save fails with a clear error  */
+/* naming the migration. The save replaces the lead's rows            */
+/* (delete-then-insert); if the insert fails after the delete, the    */
+/* error is reported honestly.                                        */
+/*                                                                     */
+/* Both actions enforce the same rule as the other detail actions:    */
+/* viewers are read-only; Super Admin / Coordinator may edit any      */
+/* lead; officers and counselors may edit only their own (or          */
+/* unassigned) leads (canActOnLead). Lead Owner changes are           */
+/* admin-only, mirroring reassignOfficer.                              */
+/* ------------------------------------------------------------------ */
+
+export interface UpdateStudentContactResult extends LeadDetailActionResult {
+  warning?: string;
+}
+
+const VALID_SOURCES = ["web", "facebook", "referral", "walk_in", "phone"] as const;
+
+/** True when a Supabase error means "column/table does not exist yet" —
+ *  i.e. a proposal-only migration has not been applied. */
+function isMissingColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === "PGRST204" ||
+    error.code === "42703" ||
+    error.code === "42P01" ||
+    /column .* does not exist/i.test(error.message ?? "") ||
+    /Could not find the .* column/i.test(error.message ?? "") ||
+    /relation .* does not exist/i.test(error.message ?? "")
+  );
+}
+
+/** Save the Student & Contact edit form. */
+export async function updateStudentContact(
+  _prevState: UpdateStudentContactResult,
+  formData: FormData
+): Promise<UpdateStudentContactResult> {
+  const session = await requireUser();
+  if (!canWrite(session)) {
+    return { ok: false, error: "Viewers are read-only and cannot edit a lead." };
+  }
+
+  const leadId = String(formData.get("lead_id") ?? "");
+  const name = String(formData.get("name") ?? "").trim();
+  const mobile = normaliseMobile(String(formData.get("mobile") ?? ""));
+  const email = String(formData.get("email") ?? "").trim();
+  const source = String(formData.get("source") ?? "").trim();
+  const sourceReason = String(formData.get("source_reason") ?? "").trim();
+  const referrer = String(formData.get("referrer") ?? "").trim();
+  const ownerId = String(formData.get("owner_id") ?? "").trim();
+  const guardianName = String(formData.get("guardian_name") ?? "").trim();
+  const guardianPhone = String(formData.get("guardian_phone") ?? "").trim();
+  const whatsappOnMobile = formData.get("whatsapp_on_mobile") === "on";
+
+  if (!leadId) return { ok: false, error: "Lead is missing." };
+  if (!name) return { ok: false, error: "Please enter the lead's name." };
+  if (!isValidMobile(mobile)) {
+    return { ok: false, error: "Please enter a valid mobile number (01XXXXXXXXX)." };
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: "Please enter a valid email address." };
+  }
+  if (!(VALID_SOURCES as readonly string[]).includes(source)) {
+    return { ok: false, error: "Please select a valid source." };
+  }
+
+  const supabase = await createServerSupabase();
+  const { data: lead } = await supabase
+    .from("leads")
+    .select("id, owner_id, owner_name, source")
+    .eq("id", leadId)
+    .single();
+  if (!lead) return { ok: false, error: "Lead not found." };
+  if (!(await canActOnLead(session, lead))) {
+    return { ok: false, error: "You can only edit your own leads." };
+  }
+  // Source-change reason (DataBrandix "Update Lead Contact" modal).
+  // There is NO finance-history store in this CRM (grep: no
+  // finance_history anywhere in supabase/ or src/), so the reason is
+  // recorded as a lead_notes system row on the Activity timeline
+  // instead — see the insert below. If BOSS wants a dedicated
+  // finance-history store like DataBrandix, that is a separate product
+  // decision; no table is invented here.
+  const oldSource = (lead.source as string | null) ?? "";
+  const sourceChanged = source !== oldSource;
+
+  // Mobile must stay unique across leads.
+  const digits = phoneDedupeKey(mobile);
+  const { data: clash } = await supabase
+    .from("leads")
+    .select("id")
+    .eq("mobile_digits", digits)
+    .neq("id", leadId)
+    .limit(1)
+    .maybeSingle();
+  if (clash) return { ok: false, error: "Another lead already uses this mobile number." };
+
+  // Lead Owner may only be changed by a Super Admin / Coordinator.
+  let ownerName = (lead.owner_name as string) ?? "";
+  let ownerChanged = false;
+  if (ownerId && ownerId !== (lead.owner_id as string | null)) {
+    if (!isAdmin(session)) {
+      return { ok: false, error: "Only a Super Admin or Coordinator can change the Lead Owner." };
+    }
+    const { data: officer } = await supabase
+      .from("profiles_public")
+      .select("id, full_name, role")
+      .eq("id", ownerId)
+      .single();
+    if (!officer) return { ok: false, error: "Lead Owner not found." };
+    ownerName = officer.full_name;
+    ownerChanged = true;
+  }
+
+  const updates: Record<string, unknown> = {
+    name,
+    mobile,
+    mobile_digits: digits,
+    email,
+    source,
+    updated_at: new Date().toISOString(),
+  };
+  if (ownerChanged) {
+    updates.owner_id = ownerId;
+    updates.owner_name = ownerName;
+  }
+  const { error } = await supabase.from("leads").update(updates).eq("id", leadId);
+  if (error) return { ok: false, error: "Contact could not be saved: " + error.message };
+
+  const warnings: string[] = [];
+
+  // Guardian details — proposal-only columns parent_name / parent_phone.
+  const { error: guardianError } = await supabase
+    .from("leads")
+    .update({ parent_name: guardianName, parent_phone: guardianPhone })
+    .eq("id", leadId);
+  if (guardianError) {
+    if (isMissingColumnError(guardianError)) {
+      if (guardianName || guardianPhone) {
+        warnings.push(
+          "Guardian name/phone could not be saved yet — they need the pending parent_name / parent_phone migration (20261225-databrandix-parity.sql §1)."
+        );
+      }
+    } else {
+      return { ok: false, error: "Guardian details could not be saved: " + guardianError.message };
+    }
+  }
+
+  // WhatsApp toggle — proposal-only column whatsapp_on_mobile.
+  const { error: whatsappError } = await supabase
+    .from("leads")
+    .update({ whatsapp_on_mobile: whatsappOnMobile })
+    .eq("id", leadId);
+  if (whatsappError) {
+    if (isMissingColumnError(whatsappError)) {
+      if (whatsappOnMobile) {
+        warnings.push(
+          "The WhatsApp toggle could not be saved yet — it needs the pending whatsapp_on_mobile migration (20261226-add-lead-parity.sql)."
+        );
+      }
+    } else {
+      return { ok: false, error: "WhatsApp setting could not be saved: " + whatsappError.message };
+    }
+  }
+
+  // Referrer — proposal-only column leads.referrer_name; fall back to
+  // admissions.referred_by when an admissions row exists for this lead.
+  const { error: referrerError } = await supabase
+    .from("leads")
+    .update({ referrer_name: referrer })
+    .eq("id", leadId);
+  if (referrerError) {
+    if (isMissingColumnError(referrerError)) {
+      if (referrer) {
+        const { data: adm } = await supabase
+          .from("admissions")
+          .select("id")
+          .eq("lead_id", leadId)
+          .limit(1)
+          .maybeSingle();
+        if (adm) {
+          const { error: admError } = await supabase
+            .from("admissions")
+            .update({ referred_by: referrer })
+            .eq("id", (adm as { id: string }).id);
+          if (admError) {
+            warnings.push("Referrer could not be saved: " + admError.message);
+          }
+        } else {
+          warnings.push(
+            "Referrer could not be saved yet — it needs the pending referrer_name migration (20261226-lead-detail-parity.sql §2)."
+          );
+        }
+      }
+    } else {
+      return { ok: false, error: "Referrer could not be saved: " + referrerError.message };
+    }
+  }
+
+  await supabase.from("lead_notes").insert({
+    lead_id: leadId,
+    author_id: session.authId,
+    author_name: session.profile?.full_name ?? "",
+    kind: "system",
+    body: `Contact details updated by ${session.profile?.full_name ?? "user"}.`,
+    outcome: "",
+  });
+
+  // Record a source change (with the reason, when given) on the
+  // timeline. DataBrandix keeps this in the finance history; this CRM
+  // has no finance-history store, so the timeline row is the record.
+  if (sourceChanged) {
+    const oldLabel =
+      SOURCE_LABELS[oldSource as keyof typeof SOURCE_LABELS] ?? oldSource;
+    const newLabel =
+      SOURCE_LABELS[source as keyof typeof SOURCE_LABELS] ?? source;
+    await supabase.from("lead_notes").insert({
+      lead_id: leadId,
+      author_id: session.authId,
+      author_name: session.profile?.full_name ?? "",
+      kind: "system",
+      body:
+        `Lead source changed from ${oldLabel} to ${newLabel}` +
+        (sourceReason ? ` — reason: ${sourceReason}` : ""),
+      outcome: "",
+    });
+  }
+
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/leads");
+  return { ok: true, warning: warnings.length > 0 ? warnings.join(" ") : undefined };
+}
+
+/** Save the Career & University edit form (question/answer pairs). */
+export async function updateCareerAnswers(
+  _prevState: LeadDetailActionResult,
+  formData: FormData
+): Promise<LeadDetailActionResult> {
+  const session = await requireUser();
+  if (!canWrite(session)) {
+    return { ok: false, error: "Viewers are read-only and cannot edit career answers." };
+  }
+
+  const leadId = String(formData.get("lead_id") ?? "");
+  if (!leadId) return { ok: false, error: "Lead is missing." };
+
+  const questions = formData.getAll("question").map((v) => String(v).trim());
+  const answers = formData.getAll("answer").map((v) => String(v).trim());
+  const rows: { question: string; answer: string }[] = [];
+  for (let i = 0; i < questions.length; i++) {
+    const q = questions[i] ?? "";
+    const a = answers[i] ?? "";
+    if (!q && !a) continue;
+    if (q && !a) return { ok: false, error: `Please write an answer for "${q}".` };
+    if (!q && a) return { ok: false, error: "Each answer needs a question." };
+    rows.push({ question: q, answer: a });
+  }
+
+  const supabase = await createServerSupabase();
+  const { data: lead } = await supabase
+    .from("leads")
+    .select("id, owner_id")
+    .eq("id", leadId)
+    .single();
+  if (!lead) return { ok: false, error: "Lead not found." };
+  if (!(await canActOnLead(session, lead))) {
+    return { ok: false, error: "You can only edit career answers for your own leads." };
+  }
+
+  // Replace the lead's rows. The table exists only after the proposal
+  // migration runs — a missing table fails here with a clear error.
+  const { error: deleteError } = await supabase
+    .from("lead_career_answers")
+    .delete()
+    .eq("lead_id", leadId);
+  if (deleteError) {
+    if (isMissingColumnError(deleteError)) {
+      return {
+        ok: false,
+        error:
+          "Career answers cannot be saved yet — they need the pending migration supabase/migrations/20261227-lead-career-answers.sql. Ask BOSS to approve it first.",
+      };
+    }
+    return { ok: false, error: "Career answers could not be saved: " + deleteError.message };
+  }
+  if (rows.length > 0) {
+    const { error: insertError } = await supabase.from("lead_career_answers").insert(
+      rows.map((r, i) => ({
+        lead_id: leadId,
+        question: r.question,
+        answer: r.answer,
+        sort_order: i,
+      }))
+    );
+    if (insertError) {
+      return { ok: false, error: "Career answers could not be saved: " + insertError.message };
+    }
+  }
+
+  revalidatePath(`/leads/${leadId}`);
+  return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* updateAcademicDetails — Academic & Results card (DataBrandix       */
+/* "Update Lead Contact" modal, Academic Details section).            */
+/*                                                                     */
+/* LIVE columns (save immediately): program_level, program, campus.   */
+/* program stores the same "UG - ME" format as the Add Lead form      */
+/* (PROGRAMS in lib/constants.ts); campus is check-constrained to     */
+/* mohakhali / panthapath / uttara (supabase/schema.sql).             */
+/*                                                                     */
+/* Proposal-only columns — each attempted in its own update and, when */
+/* the column is missing, reported as a warning instead of failing    */
+/* the save (same best-effort pattern as updateStudentContact):        */
+/*   qualification_type      -> 20261226-add-lead-parity.sql          */
+/*   previous_institution    -> 20261226-add-lead-parity.sql AND      */
+/*                              20261226-lead-detail-parity.sql §1    */
+/*                              (both add it; one attempt covers both)*/
+/*   ssc_gpa / hsc_gpa / diploma_cgpa / diploma_technology            */
+/*                           -> 20261226-lead-detail-parity.sql §1   */
+/*                                                                     */
+/* COLUMN-NAME COLLISION — DO NOT FIX SILENTLY: the two migrations     */
+/* add DIFFERENT names for the same concept. lead-detail-parity §1     */
+/* adds `qualification`, add-lead-parity adds `qualification_type`,    */
+/* and both add `previous_institution`. CANONICAL CHOICE:             */
+/* `qualification_type` — it is the name the Add Lead form already    */
+/* reads/writes, and getAcademicStatus above already probes            */
+/* qualification_type to gate Log Contact / admission, so saving      */
+/* here is what makes that gate enforceable. Only qualification_type  */
+/* is attempted; `qualification` is never written. If BOSS approves   */
+/* the migrations, lead-detail-parity §1 should drop its              */
+/* `qualification` line (and its duplicate previous_institution      */
+/* line) to avoid two columns for one concept.                        */
+/* A warning is only added when the user actually entered a value     */
+/* that could not be saved — an empty field fails silently.            */
+/*                                                                     */
+/* Permission: same rule as updateStudentContact — viewers read-only; */
+/* Super Admin / Coordinator may edit any lead; officers and          */
+/* counselors only their own (or unassigned) leads (canActOnLead).    */
+/* Lead Owner is NOT touched here.                                     */
+/* ------------------------------------------------------------------ */
+
+export interface UpdateAcademicDetailsResult extends LeadDetailActionResult {
+  warning?: string;
+}
+
+const VALID_PROGRAM_LEVELS = ["Undergrad", "Postgrad"] as const;
+
+/** Parse a GPA/CGPA input: "" clears the value; otherwise a number in range. */
+function parseGpa(
+  raw: string,
+  max: number,
+  label: string
+): { value: number | null; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null };
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0 || n > max) {
+    return {
+      value: null,
+      error: `${label} must be a number between 0 and ${max}.`,
+    };
+  }
+  return { value: n };
+}
+
+/** Save the Academic & Results edit form. */
+export async function updateAcademicDetails(
+  _prevState: UpdateAcademicDetailsResult,
+  formData: FormData
+): Promise<UpdateAcademicDetailsResult> {
+  const session = await requireUser();
+  if (!canWrite(session)) {
+    return { ok: false, error: "Viewers are read-only and cannot edit a lead." };
+  }
+
+  const leadId = String(formData.get("lead_id") ?? "");
+  const qualificationType = String(formData.get("qualification_type") ?? "").trim();
+  const programLevel = String(formData.get("program_level") ?? "").trim();
+  const program = String(formData.get("program") ?? "").trim();
+  const campusRaw = String(formData.get("campus") ?? "").trim();
+  const previousInstitution = String(formData.get("previous_institution") ?? "").trim();
+  const ssc = parseGpa(String(formData.get("ssc_gpa") ?? ""), 5, "SSC GPA");
+  if (ssc.error) return { ok: false, error: ssc.error };
+  const hsc = parseGpa(String(formData.get("hsc_gpa") ?? ""), 5, "HSC GPA");
+  if (hsc.error) return { ok: false, error: hsc.error };
+  const diploma = parseGpa(
+    String(formData.get("diploma_cgpa") ?? ""),
+    4,
+    "Diploma CGPA"
+  );
+  if (diploma.error) return { ok: false, error: diploma.error };
+  const diplomaTechnology = String(formData.get("diploma_technology") ?? "").trim();
+
+  if (!leadId) return { ok: false, error: "Lead is missing." };
+  if (campusRaw && !(CAMPUSES as readonly string[]).includes(campusRaw)) {
+    return { ok: false, error: "Please select a valid campus." };
+  }
+
+  const supabase = await createServerSupabase();
+  const { data: lead } = await supabase
+    .from("leads")
+    .select("id, owner_id, program, program_level")
+    .eq("id", leadId)
+    .single();
+  if (!lead) return { ok: false, error: "Lead not found." };
+  if (!(await canActOnLead(session, lead))) {
+    return { ok: false, error: "You can only edit academic details for your own leads." };
+  }
+  // Program must be one of the Add Lead program values ("UG - ME"
+  // format) — except the lead's own stored value, which is kept so a
+  // legacy value is never silently wiped by an unrelated edit.
+  const currentProgram = (lead.program as string | null) ?? "";
+  if (
+    program &&
+    program !== currentProgram &&
+    !(PROGRAMS as readonly string[]).includes(program)
+  ) {
+    return { ok: false, error: "Please select a valid interested program." };
+  }
+  // Same guard for program level: accept the stored value as-is.
+  const currentLevel = (lead.program_level as string | null) ?? "";
+  if (
+    programLevel !== currentLevel &&
+    !(VALID_PROGRAM_LEVELS as readonly string[]).includes(programLevel)
+  ) {
+    return { ok: false, error: "Please select a valid program level." };
+  }
+
+  // Live columns.
+  const { error } = await supabase
+    .from("leads")
+    .update({
+      program_level: programLevel,
+      program,
+      campus: campusRaw || null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", leadId);
+  if (error) return { ok: false, error: "Academic details could not be saved: " + error.message };
+
+  const warnings: string[] = [];
+
+  // Qualification Type — canonical column qualification_type
+  // (20261226-add-lead-parity.sql). The `qualification` column in
+  // 20261226-lead-detail-parity.sql §1 is the same concept under a
+  // different name and is deliberately NOT attempted (see header).
+  const { error: qualError } = await supabase
+    .from("leads")
+    .update({ qualification_type: qualificationType || null })
+    .eq("id", leadId);
+  if (qualError) {
+    if (isMissingColumnError(qualError)) {
+      if (qualificationType) {
+        warnings.push(
+          "Qualification Type could not be saved yet — it needs the pending qualification_type migration (20261226-add-lead-parity.sql)."
+        );
+      }
+    } else {
+      return { ok: false, error: "Qualification Type could not be saved: " + qualError.message };
+    }
+  }
+
+  // Previous Institution — added by BOTH proposal migrations
+  // (20261226-add-lead-parity.sql and 20261226-lead-detail-parity.sql
+  // §1); a single attempt covers whichever one ran.
+  const { error: prevError } = await supabase
+    .from("leads")
+    .update({ previous_institution: previousInstitution })
+    .eq("id", leadId);
+  if (prevError) {
+    if (isMissingColumnError(prevError)) {
+      if (previousInstitution) {
+        warnings.push(
+          "Previous Institution could not be saved yet — it needs the pending previous_institution migration (20261226-add-lead-parity.sql or 20261226-lead-detail-parity.sql §1)."
+        );
+      }
+    } else {
+      return { ok: false, error: "Previous Institution could not be saved: " + prevError.message };
+    }
+  }
+
+  // GPA / CGPA / technology — 20261226-lead-detail-parity.sql §1.
+  const { error: gpaError } = await supabase
+    .from("leads")
+    .update({
+      ssc_gpa: ssc.value,
+      hsc_gpa: hsc.value,
+      diploma_cgpa: diploma.value,
+      diploma_technology: diplomaTechnology || null,
+    })
+    .eq("id", leadId);
+  if (gpaError) {
+    if (isMissingColumnError(gpaError)) {
+      if (ssc.value !== null || hsc.value !== null || diploma.value !== null || diplomaTechnology) {
+        warnings.push(
+          "SSC / HSC GPA, Diploma CGPA and Diploma Technology could not be saved yet — they need the pending migration 20261226-lead-detail-parity.sql §1."
+        );
+      }
+    } else {
+      return { ok: false, error: "GPA details could not be saved: " + gpaError.message };
+    }
+  }
+
+  await supabase.from("lead_notes").insert({
+    lead_id: leadId,
+    author_id: session.authId,
+    author_name: session.profile?.full_name ?? "",
+    kind: "system",
+    body: `Academic details updated by ${session.profile?.full_name ?? "user"}.`,
+    outcome: "",
+  });
+
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/leads");
+  return { ok: true, warning: warnings.length > 0 ? warnings.join(" ") : undefined };
 }

@@ -41,8 +41,8 @@ import {
 
 function fmtShiftTime(value: string | null | undefined): string {
   if (!value) return "—";
-  // start_time / end_time are "HH:MM:SS" time columns.
-  const d = new Date(`2000-01-01T${value}`);
+  // start_time / end_time are "HH:MM:SS" Dhaka wall-clock times.
+  const d = new Date(`2000-01-01T${value}+06:00`);
   if (Number.isNaN(d.getTime())) return value;
   return formatTime12(d);
 }
@@ -58,20 +58,25 @@ export default async function DeskDutyTomorrow({
   session,
   teamScope,
   sp: _sp,
+  member,
 }: DeskProps) {
-  const data = await fetchDeskData(session, teamScope);
+  const data = await fetchDeskData(session, teamScope, member);
   const supabase = await createServerSupabase();
   const { tomorrowStart } = data.bounds;
   const todayStr = data.bounds.todayStr;
   const tomorrowStr = data.bounds.tomorrowStr;
-  const myName = session.profile?.full_name ?? "";
+  // "My" duty is the member's duty under a member selection, the
+  // viewer's own duty otherwise.
+  const dutyAuthId = member?.id ?? session.authId;
+  const myName = member?.name ?? session.profile?.full_name ?? "";
+  const ownerQs = member ? `&owner=${member.id}` : "";
 
   // Today's rostered shift (own rows only — this is "My" desk).
   const [{ data: shiftsById }, { data: shiftsByName }] = await Promise.all([
     supabase
       .from("shifts")
       .select("id, shift_type, start_time, end_time")
-      .eq("user_id", session.authId)
+      .eq("user_id", dutyAuthId)
       .eq("shift_date", todayStr)
       .limit(5),
     supabase
@@ -91,7 +96,7 @@ export default async function DeskDutyTomorrow({
     supabase
       .from("attendance")
       .select("status, hours_clocked, late_minutes")
-      .eq("user_id", session.authId)
+      .eq("user_id", dutyAuthId)
       .eq("att_date", todayStr)
       .limit(1),
     supabase
@@ -111,9 +116,9 @@ export default async function DeskDutyTomorrow({
   const { data: logsRaw } = await supabase
     .from("timelogs")
     .select("start_at, end_at")
-    .eq("user_id", session.authId)
-    .gte("start_at", `${todayStr}T00:00:00`)
-    .lt("start_at", `${data.bounds.tomorrowStr}T00:00:00`)
+    .eq("user_id", dutyAuthId)
+    .gte("start_at", `${todayStr}T00:00:00+06:00`)
+    .lt("start_at", `${data.bounds.tomorrowStr}T00:00:00+06:00`)
     .order("start_at")
     .limit(100);
   const logs = (logsRaw ?? []) as { start_at: string; end_at: string | null }[];
@@ -132,8 +137,8 @@ export default async function DeskDutyTomorrow({
     .from("biometric_logs")
     .select("status, punched_at")
     .ilike("employee_name", myName)
-    .gte("punched_at", `${todayStr}T00:00:00`)
-    .lt("punched_at", `${data.bounds.tomorrowStr}T00:00:00`)
+    .gte("punched_at", `${todayStr}T00:00:00+06:00`)
+    .lt("punched_at", `${data.bounds.tomorrowStr}T00:00:00+06:00`)
     .order("punched_at")
     .limit(100);
   if (punchesError) {
@@ -152,7 +157,7 @@ export default async function DeskDutyTomorrow({
 
   // Derived duty figures — only from real rows above.
   const shiftStart = shift?.start_time
-    ? new Date(`2000-01-01T${shift.start_time}`)
+    ? new Date(`2000-01-01T${shift.start_time}+06:00`)
     : null;
   const lateMinutes =
     attendance && attendance.late_minutes > 0
@@ -163,7 +168,7 @@ export default async function DeskDutyTomorrow({
             Math.round(
               (new Date(clockIn).getTime() -
                 new Date(
-                  `${todayStr}T${shift.start_time ?? "00:00:00"}`
+                  `${todayStr}T${shift.start_time ?? "00:00:00"}+06:00`
                 ).getTime()) /
                 60000
             )
@@ -200,7 +205,7 @@ export default async function DeskDutyTomorrow({
         Today and Tomorrow
       </p>
       <h2 className="text-lg font-bold text-slate-900 mt-1 mb-3">
-        Your duty and what comes next
+        {member ? `${myName}'s duty and what comes next` : "Your duty and what comes next"}
       </h2>
       <div className="grid lg:grid-cols-2 gap-4">
         {/* Today's duty */}
@@ -327,7 +332,7 @@ export default async function DeskDutyTomorrow({
               </p>
             </Link>
             <Link
-              href="/my-calls?chip=upcoming_followup"
+              href={`/my-calls?chip=upcoming_followup${ownerQs}`}
               className="bg-slate-50 rounded-xl border border-slate-200 hover:border-blue-300 p-3 block"
             >
               <p className="text-2xl font-bold text-slate-900">
@@ -338,7 +343,7 @@ export default async function DeskDutyTomorrow({
               </p>
             </Link>
             <Link
-              href="/my-calls?chip=hot"
+              href={`/my-calls?chip=hot${ownerQs}`}
               className="bg-slate-50 rounded-xl border border-slate-200 hover:border-blue-300 p-3 block"
             >
               <p className="text-2xl font-bold text-slate-900">

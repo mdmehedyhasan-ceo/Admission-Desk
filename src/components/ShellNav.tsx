@@ -227,6 +227,11 @@ export default function ShellNav({
   const [searchTerm, setSearchTerm] = useState("");
 
   // Panel + CSV import are for Super Admin / Coordinator only; viewers are read-only.
+  // TL Admission Desk is likewise Super Admin / Coordinator only (roles matrix:
+  // tl_desk is readWrite for Super Admin + Coordinator, no access for Officer,
+  // Counselor or Viewer; the page itself gates with canSeeAllLeads). Hide the
+  // nav entry from everyone else instead of showing a link that ends in
+  // "Not authorised".
   const canManage = role === "super_admin" || role === "coordinator";
   const writable = role !== "viewer";
 
@@ -244,7 +249,7 @@ export default function ShellNav({
 
   const admissionItems = canManage
     ? [...ADMISSION_LEAD_ITEMS, { href: "/import", label: "CSV Import" }]
-    : ADMISSION_LEAD_ITEMS;
+    : ADMISSION_LEAD_ITEMS.filter((item) => item.href !== "/tl-desk");
 
   const onSearch = (e: React.FormEvent) => {
     e.preventDefault();

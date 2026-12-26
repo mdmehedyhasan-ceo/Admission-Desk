@@ -18,6 +18,16 @@ import {
 /* the prospect column needs the proposal migration                    */
 /* 20261226-admission-journey-parity.sql before it sticks). The        */
 /* 6-step stepper from the lead detail page is kept at the top.        */
+/* Next Follow-up: outside edit mode it is read-only and is set        */
+/* automatically when a contact is logged or a visit is recorded. In   */
+/* edit mode it is a required (*) datetime-local calendar picker that   */
+/* accepts any date and time, including future dates (no max, no min   */
+/* — an already-overdue value must stay saveable). It submits as       */
+/* `next_followup_at` to updateAdmissionJourney, which persists it on  */
+/* leads.next_followup_at (the column the overdue / today-follow-up    */
+/* logic reads everywhere). Leaving it empty blocks the save: the      */
+/* field is required in edit mode, so a follow-up is always set        */
+/* explicitly instead of silently keeping (or clearing) the old one.   */
 /* ------------------------------------------------------------------ */
 
 const JOURNEY_STEPS: { value: string; label: string }[] = [
@@ -47,6 +57,18 @@ const labelCls = "block text-sm font-semibold mb-1";
 const btnBlue = "inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg px-3.5 py-2 text-sm disabled:opacity-60";
 const btnGhost = "inline-flex items-center gap-1.5 bg-white border border-slate-300 font-semibold rounded-lg px-3.5 py-2 text-sm";
 
+/** Convert a timestamptz ISO string to a datetime-local input value
+ *  ("2027-01-16T11:33") in the browser's local timezone. Returns ""
+ *  for a missing/invalid value. (The deals page's slice(0, 16) shortcut
+ *  is NOT reused here — it would show the UTC time, not local time.) */
+function toDateTimeLocalValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 type JourneyState = LeadDetailActionResult & { warning?: string };
 
 export function AdmissionJourneyCard({
@@ -57,6 +79,7 @@ export function AdmissionJourneyCard({
   lastContactText,
   prospect,
   nextFollowupText,
+  nextFollowupAt,
   campus,
   lostReason,
   writable,
@@ -70,6 +93,10 @@ export function AdmissionJourneyCard({
   /** Latest contact's prospect rating ("" when no contact rated one). */
   prospect: string;
   nextFollowupText: string;
+  /** Raw leads.next_followup_at timestamptz (ISO) — pre-fills the edit
+   *  mode calendar picker. Optional: page.tsx passes lead.next_followup_at;
+   *  when absent the picker starts empty and a date must be picked. */
+  nextFollowupAt?: string | null;
   campus: string | null;
   lostReason: string | null;
   writable: boolean;
@@ -78,6 +105,7 @@ export function AdmissionJourneyCard({
   const [editing, setEditing] = useState(false);
   const [prospectSel, setProspectSel] = useState(prospect);
   const [campusSel, setCampusSel] = useState(campus ?? "");
+  const [followupSel, setFollowupSel] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [state, formAction, pending] = useActionState(updateAdmissionJourney, {
     ok: false,
@@ -96,6 +124,11 @@ export function AdmissionJourneyCard({
   function startEdit() {
     setProspectSel(prospect);
     setCampusSel(campus ?? "");
+    // Pre-fill the calendar with the current follow-up (if any) so the
+    // required field does not block a save that only changes prospect
+    // or campus. Empty when there is no follow-up yet — then a date and
+    // time must be picked before saving (see the field below).
+    setFollowupSel(toDateTimeLocalValue(nextFollowupAt));
     setEditing(true);
   }
 
@@ -112,7 +145,7 @@ export function AdmissionJourneyCard({
           type="button"
           onClick={startEdit}
           disabled={!writable || editing}
-          title={writable ? "Edit prospect and assigned campus" : "Viewers cannot edit the admission journey."}
+          title={writable ? "Edit prospect, next follow-up and assigned campus" : "Viewers cannot edit the admission journey."}
           className="ml-auto inline-flex items-center gap-1 bg-white border border-slate-300 font-semibold rounded-lg px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-60"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-3.5 h-3.5" aria-hidden="true">
@@ -196,13 +229,39 @@ export function AdmissionJourneyCard({
         </div>
 
         <div className="mt-4">
-          <label className={labelCls} htmlFor="journey-followup">Next Follow-up</label>
-          <p id="journey-followup" className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
-            {nextFollowupText}
-          </p>
-          <p className="mt-1.5 text-xs text-slate-500">
-            Follow-up is set automatically when a contact is logged or a visit is recorded.
-          </p>
+          <label className={labelCls} htmlFor="journey-followup">
+            Next Follow-up {editing && <span className="text-red-600" aria-hidden="true">*</span>}
+            {editing && <span className="sr-only">(required)</span>}
+          </label>
+          {editing ? (
+            <>
+              <input
+                id="journey-followup"
+                type="datetime-local"
+                name="next_followup_at"
+                value={followupSel}
+                onChange={(e) => setFollowupSel(e.target.value)}
+                required
+                aria-required="true"
+                className={inputCls}
+              />
+              <p className="mt-1.5 text-xs text-slate-500">
+                Pick any date and time — future dates are allowed. This sets the follow-up
+                manually and overrides the automatic one; logging a contact or a visit will
+                set it automatically again.
+              </p>
+            </>
+          ) : (
+            <>
+              <p id="journey-followup" className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
+                {nextFollowupText}
+              </p>
+              <p className="mt-1.5 text-xs text-slate-500">
+                Follow-up is set automatically when a contact is logged or a visit is recorded.
+                You can also set it manually — open Edit and pick a date and time.
+              </p>
+            </>
+          )}
         </div>
 
         <div className="mt-4">

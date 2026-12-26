@@ -1,6 +1,7 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import { Card, StatCard } from "@/components/ui";
-import { parseDeskRange, fmtDeltaPts, type DeskProps } from "./deskShared";
+import { MONTHLY_ADMISSION_TARGET as TEAM_MONTHLY_ADMISSION_TARGET } from "@/lib/constants";
+import { parseDeskRange, fmtDeltaPts, dhakaDateISO, type DeskProps } from "./deskShared";
 import { PERIOD_ADMISSION_TARGET } from "./DeskProgress";
 
 /* ------------------------------------------------------------------ */
@@ -35,11 +36,9 @@ import { PERIOD_ADMISSION_TARGET } from "./DeskProgress";
 /*   time has passed).                                                 */
 /* ------------------------------------------------------------------ */
 
+/** Dhaka date ("YYYY-MM-DD") of a timestamp. */
 function localISO(value: string): string {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "";
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  return dhakaDateISO(new Date(value));
 }
 
 function inWindow(iso: string, startISO: string, endISO: string): boolean {
@@ -75,9 +74,10 @@ function DeltaPill({ cur, prev }: { cur: number; prev: number }) {
   );
 }
 
-export default async function DeskOverview({ session, teamScope, sp }: DeskProps) {
+export default async function DeskOverview({ session, teamScope, sp, member }: DeskProps) {
   const range = parseDeskRange(sp);
-  const officerName = session.profile?.full_name ?? "";
+  const officerName = member?.name ?? session.profile?.full_name ?? "";
+  const memberScoped = !!member;
   const now = new Date();
   const supabase = await createServerSupabase();
 
@@ -93,7 +93,8 @@ export default async function DeskOverview({ session, teamScope, sp }: DeskProps
     .gte("created_at", `${prevStart}T00:00:00`)
     .lte("created_at", `${curEnd}T23:59:59`)
     .limit(10000);
-  if (!teamScope) leadsQ = leadsQ.eq("owner_id", session.authId);
+  if (memberScoped) leadsQ = leadsQ.eq("owner_id", member.id);
+  else if (!teamScope) leadsQ = leadsQ.eq("owner_id", session.authId);
   const { data: leadsRaw } = await leadsQ;
   const leads = (leadsRaw ?? []) as { id: string; owner_id: string | null; created_at: string }[];
   const leadCreatedISO = new Map(leads.map((l) => [l.id, localISO(l.created_at)]));
@@ -113,7 +114,7 @@ export default async function DeskOverview({ session, teamScope, sp }: DeskProps
     admitted_on: string;
     followup_by: string;
   }[];
-  if (!teamScope) admissions = admissions.filter((a) => a.followup_by === officerName);
+  if (memberScoped || !teamScope) admissions = admissions.filter((a) => a.followup_by === officerName);
   // Admissions from leads created in the same window ("Leads from this month").
   const admissionsFromLeads = (startISO: string, endISO: string) =>
     admissions.filter(
@@ -136,9 +137,10 @@ export default async function DeskOverview({ session, teamScope, sp }: DeskProps
     .from("leads")
     .select("id", { count: "exact", head: true })
     .not("next_followup_at", "is", null)
-    .lt("next_followup_at", `${curEnd}T00:00:00`)
+    .lt("next_followup_at", `${curEnd}T00:00:00+06:00`)
     .not("stage", "in", '("admitted","rejected_lost")');
-  if (!teamScope) overdueQ = overdueQ.eq("owner_id", session.authId);
+  if (memberScoped) overdueQ = overdueQ.eq("owner_id", member.id);
+  else if (!teamScope) overdueQ = overdueQ.eq("owner_id", session.authId);
   const { count: overdueNow } = await overdueQ;
 
   // Visits across both windows.
@@ -148,7 +150,8 @@ export default async function DeskOverview({ session, teamScope, sp }: DeskProps
     .gte("scheduled_for", `${prevStart}T00:00:00`)
     .lte("scheduled_for", `${curEnd}T23:59:59`)
     .limit(10000);
-  if (!teamScope) visitsQ = visitsQ.eq("assigned_officer_id", session.authId);
+  if (memberScoped) visitsQ = visitsQ.eq("assigned_officer_id", member.id);
+  else if (!teamScope) visitsQ = visitsQ.eq("assigned_officer_id", session.authId);
   const { data: visitsRaw } = await visitsQ;
   const visits = (visitsRaw ?? []) as {
     id: string;
@@ -174,8 +177,11 @@ export default async function DeskOverview({ session, teamScope, sp }: DeskProps
   ).length;
   const pendingTotal = (overdueNow ?? 0) + visitsToAct;
 
-  // Target achievement.
-  const target = PERIOD_ADMISSION_TARGET;
+  // Target achievement. Whole-team view tracks against the stored TEAM
+  // target (64); a single member (or the own view) tracks against the
+  // individual My Performance target (40) — same rule as DeskProgress.
+  const target =
+    memberScoped || !teamScope ? PERIOD_ADMISSION_TARGET : TEAM_MONTHLY_ADMISSION_TARGET;
   const achievementPct = target > 0 ? Math.round((admissionsAllCur / target) * 100) : 0;
 
   return (

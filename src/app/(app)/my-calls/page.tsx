@@ -14,6 +14,12 @@ export const dynamic = "force-dynamic";
 /* My Calls Today — DataBrandix "My Calls Today — Team" agenda page.   */
 /* English only. One row per student, most urgent first.               */
 /*                                                                     */
+/* SCOPE (?scope=team|mine, ?owner=<authId>): admins (Super Admin /     */
+/* Coordinator) see the whole team by default and can switch to their  */
+/* own list; ?owner= narrows the team list to one member's leads       */
+/* (the TL Desk drills down here with it) and is ignored for officers  */
+/* / counselors, who always see their own list.                        */
+/*                                                                     */
 /* CHIP RULES (all counts are live, computed from leads + lead_notes +  */
 /* visits + seat_bookings; counts are over the scope-filtered ACTIVE    */
 /* leads — stage not admitted / rejected_lost — before the dropdown    */
@@ -213,6 +219,10 @@ export default async function MyCallsPage({
   const scope: "team" | "mine" =
     isAdmin && params.scope !== "mine" ? "team" : "mine";
   const teamMode = isAdmin && scope === "team";
+  // Admin-only member filter: ?owner=<authId> shows one member's leads
+  // (the TL Desk drills down here with it). Ignored for officers /
+  // counselors, who always see their own list, and in "mine" scope.
+  const ownerParam = teamMode ? (params.owner ?? "") : "";
 
   const range: "today" | "period" | "dates" =
     params.range === "today" || params.range === "dates" ? params.range : "period";
@@ -287,13 +297,29 @@ export default async function MyCallsPage({
   }[];
 
   // Scope: team = every lead visible to the viewer; own = only leads owned
-  // by the viewer. (Officers are forced to "mine" above.)
-  const scopedLeads = teamMode
-    ? allLeads
-    : allLeads.filter((l) => l.owner_id === session.authId);
+  // by the viewer. (Officers are forced to "mine" above.) An admin's
+  // ?owner= narrows the team list to one member's leads.
+  const scopedLeads = ownerParam
+    ? allLeads.filter((l) => l.owner_id === ownerParam)
+    : teamMode
+      ? allLeads
+      : allLeads.filter((l) => l.owner_id === session.authId);
   const scopedIds = new Set(scopedLeads.map((l) => l.id));
   const isActive = (l: LeadRow) => !ACTIVE_EXCLUDED.includes(l.stage);
   const activeLeads = scopedLeads.filter(isActive);
+
+  // Display name for an ?owner= member view (profile first, then the
+  // owner name stored on their leads).
+  let ownerName = "";
+  if (ownerParam) {
+    const { data: ownerRow } = await supabase
+      .from("profiles_public")
+      .select("full_name")
+      .eq("id", ownerParam)
+      .limit(1);
+    ownerName =
+      ownerRow?.[0]?.full_name ?? scopedLeads[0]?.owner_name ?? "";
+  }
 
   // ---- Per-lead derived info from notes / visits / bookings ----
   const notesByLead = new Map<string, NoteRow[]>();
@@ -506,6 +532,7 @@ export default async function MyCallsPage({
   const baseParams = (): URLSearchParams => {
     const sp = new URLSearchParams();
     if (isAdmin) sp.set("scope", scope);
+    if (ownerParam) sp.set("owner", ownerParam);
     sp.set("range", range);
     sp.set("from", from);
     sp.set("to", to);
@@ -528,6 +555,9 @@ export default async function MyCallsPage({
   };
   const scopeHref = (s: "team" | "mine") => {
     const sp = baseParams();
+    // Switching scope leaves the member view: team = whole team, mine =
+    // the viewer's own list.
+    sp.delete("owner");
     sp.set("scope", s);
     if (chip !== "all") sp.set("chip", chip);
     return `/my-calls?${sp.toString()}`;
@@ -539,7 +569,11 @@ export default async function MyCallsPage({
     return `/my-calls?${sp.toString()}`;
   };
 
-  const title = teamMode ? "My Calls Today — Team" : "My Calls Today — My List";
+  const title = ownerParam
+    ? `My Calls Today — ${ownerName || "Member"}`
+    : teamMode
+      ? "My Calls Today — Team"
+      : "My Calls Today — My List";
   const showingFrom = total === 0 ? 0 : (safePage - 1) * PER_PAGE + 1;
   const showingTo = Math.min(total, safePage * PER_PAGE);
 
@@ -551,7 +585,43 @@ export default async function MyCallsPage({
       />
 
       {/* Team banner */}
-      {teamMode && (
+      {teamMode && ownerParam && (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50 px-5 py-4 flex flex-wrap items-center gap-4">
+          <span className="w-11 h-11 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center text-lg">
+            👤
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="font-bold text-slate-900">
+              You are viewing {ownerName || "this member"}&apos;s list
+            </p>
+            <p className="text-sm text-slate-600">
+              Only leads owned by {ownerName || "the selected member"} · each
+              row names its officer
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/tl-desk"
+              className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700"
+            >
+              ← Back to TL Desk
+            </Link>
+            <Link
+              href={scopeHref("team")}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+            >
+              Whole team list
+            </Link>
+            <Link
+              href={scopeHref("mine")}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+            >
+              My own list
+            </Link>
+          </div>
+        </div>
+      )}
+      {teamMode && !ownerParam && (
         <div className="rounded-2xl border border-blue-200 bg-blue-50 px-5 py-4 flex flex-wrap items-center gap-4">
           <span className="w-11 h-11 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center text-lg">
             👥
@@ -618,6 +688,7 @@ export default async function MyCallsPage({
       <Card>
         <form method="get" className="flex flex-wrap items-center gap-2">
           <input type="hidden" name="scope" value={scope} />
+          {ownerParam && <input type="hidden" name="owner" value={ownerParam} />}
           {chip !== "all" && <input type="hidden" name="chip" value={chip} />}
           {/* Time switch */}
           <div className="inline-flex rounded-full bg-slate-900 p-1 text-sm font-semibold">
@@ -748,8 +819,13 @@ export default async function MyCallsPage({
         })}
       </div>
       <p className="text-xs text-slate-500 -mt-2">
-        Counts are live for the {teamMode ? "whole team" : "your list"} and
-        cover active leads only. Number Fixed counts notes marked
+        Counts are live for{" "}
+        {ownerParam
+          ? `${ownerName || "this member"}'s list`
+          : teamMode
+            ? "the whole team"
+            : "your list"}{" "}
+        and cover active leads only. Number Fixed counts notes marked
         &ldquo;number fixed&rdquo; (none yet — the marker is written by the Bad
         Contacts page). Counseling Pending counts visited leads with no visit
         note mentioning counseling — there is no counseling-panel answer

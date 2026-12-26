@@ -1,6 +1,7 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import { Card, StatCard } from "@/components/ui";
 import { isContactLogRow } from "@/components/leads/log-contact-format";
+import { MONTHLY_ADMISSION_TARGET as TEAM_MONTHLY_ADMISSION_TARGET } from "@/lib/constants";
 import { parseDeskRange, type DeskProps } from "./deskShared";
 
 /* ------------------------------------------------------------------ */
@@ -11,14 +12,22 @@ import { parseDeskRange, type DeskProps } from "./deskShared";
 /* uses (its "this-month" range).                                      */
 /*                                                                     */
 /* Target rule — read before changing:                                 */
-/* - There is NO stored per-officer target in the database (no        */
-/*   targets table, no target column; the 64 in desk_stats /           */
-/*   MONTHLY_ADMISSION_TARGET is the TEAM target, not an individual    */
-/*   one, and is deliberately NOT used here).                          */
-/* - The individual target below is the one the My Performance page    */
-/*   already shows its users: 40 admissions for the current month     */
-/*   (30 for last month). It is that page's existing rule, reused      */
-/*   here so the desk and My Performance agree — not a new number.     */
+/* - TEAM target: 64. It is the stored team target —                  */
+/*   desk_stats() in schema.sql returns 'month_target': 64, and the   */
+/*   same 64 is MONTHLY_ADMISSION_TARGET in src/lib/constants.ts.      */
+/*   The whole-team view (teamScope, no member) uses it.               */
+/* - INDIVIDUAL target: 40. There is NO stored per-officer target in  */
+/*   the database (no targets table, no target column), so a single    */
+/*   member's view — and the own view — use the 40 the My Performance  */
+/*   page already shows its users (40 admissions for the current       */
+/*   month, 30 for last month). It is that page's existing rule,       */
+/*   reused here so the desk and My Performance agree — not a new      */
+/*   number.                                                           */
+/*   NOTE: desk_stats() returns 64 for ANY user (it is a per-user      */
+/*   function with a hardcoded 64), and the admissions page calls 64   */
+/*   "the per-person target" — so the 64-vs-40 split is a convention   */
+/*   agreed for this desk, not a settled fact. If BOSS says the        */
+/*   individual target is 64, change PERIOD_ADMISSION_TARGET to 64.    */
 /* - Estimated incentive uses the app's only money rule: ৳500 per      */
 /*   admission (home page / admissions page).                          */
 /*                                                                     */
@@ -52,10 +61,11 @@ function formatTaka(amount: number): string {
   return "৳" + Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
-export default async function DeskProgress({ session, teamScope, sp }: DeskProps) {
+export default async function DeskProgress({ session, teamScope, sp, member }: DeskProps) {
   const range = parseDeskRange(sp);
   const monthLabel = `${MONTH_NAMES[Number(range.startISO.slice(5, 7)) - 1]} ${range.startISO.slice(0, 4)}`;
-  const officerName = session.profile?.full_name ?? "";
+  const officerName = member?.name ?? session.profile?.full_name ?? "";
+  const memberScoped = !!member;
   const nowIso = new Date().toISOString();
   const supabase = await createServerSupabase();
 
@@ -72,9 +82,12 @@ export default async function DeskProgress({ session, teamScope, sp }: DeskProps
     admitted_on: string;
     followup_by: string;
   }[];
-  if (!teamScope) admissions = admissions.filter((a) => a.followup_by === officerName);
+  if (memberScoped || !teamScope) admissions = admissions.filter((a) => a.followup_by === officerName);
   const achieved = admissions.length;
-  const target = PERIOD_ADMISSION_TARGET;
+  // Whole-team view tracks against the stored TEAM target (64); a
+  // single member (or the own view) tracks against the individual
+  // My Performance target (40) — see the header note.
+  const target = memberScoped || !teamScope ? PERIOD_ADMISSION_TARGET : TEAM_MONTHLY_ADMISSION_TARGET;
   const toGo = Math.max(0, target - achieved);
   const estimated = achieved * INCENTIVE_PER_ADMISSION;
   const progressPct = target > 0 ? Math.min(100, Math.round((achieved / target) * 100)) : 0;
@@ -87,7 +100,8 @@ export default async function DeskProgress({ session, teamScope, sp }: DeskProps
     .gte("created_at", range.startTs)
     .lte("created_at", range.endTs)
     .limit(5000);
-  if (!teamScope) leadsQ = leadsQ.eq("owner_id", session.authId);
+  if (memberScoped) leadsQ = leadsQ.eq("owner_id", member.id);
+  else if (!teamScope) leadsQ = leadsQ.eq("owner_id", session.authId);
   const { data: leadsRaw } = await leadsQ;
   const periodLeads = (leadsRaw ?? []) as {
     id: string;
@@ -135,7 +149,8 @@ export default async function DeskProgress({ session, teamScope, sp }: DeskProps
     .gte("scheduled_for", range.startTs)
     .lte("scheduled_for", range.endTs)
     .limit(10000);
-  if (!teamScope) visitsQ = visitsQ.eq("assigned_officer_id", session.authId);
+  if (memberScoped) visitsQ = visitsQ.eq("assigned_officer_id", member.id);
+  else if (!teamScope) visitsQ = visitsQ.eq("assigned_officer_id", session.authId);
   const { data: visitsRaw } = await visitsQ;
   const periodVisits = (visitsRaw ?? []) as {
     id: string;
@@ -175,15 +190,17 @@ export default async function DeskProgress({ session, teamScope, sp }: DeskProps
     .gte("next_followup_at", range.startTs)
     .lte("next_followup_at", nowIso)
     .not("stage", "in", '("admitted","rejected_lost")');
-  if (!teamScope) dueQ = dueQ.eq("owner_id", session.authId);
+  if (memberScoped) dueQ = dueQ.eq("owner_id", member.id);
+  else if (!teamScope) dueQ = dueQ.eq("owner_id", session.authId);
   const { count: dueThisPeriod } = await dueQ;
   let overdueQ = supabase
     .from("leads")
     .select("id", { count: "exact", head: true })
     .not("next_followup_at", "is", null)
-    .lt("next_followup_at", `${range.endISO}T00:00:00`)
+    .lt("next_followup_at", `${range.endISO}T00:00:00+06:00`)
     .not("stage", "in", '("admitted","rejected_lost")');
-  if (!teamScope) overdueQ = overdueQ.eq("owner_id", session.authId);
+  if (memberScoped) overdueQ = overdueQ.eq("owner_id", member.id);
+  else if (!teamScope) overdueQ = overdueQ.eq("owner_id", session.authId);
   const { count: overdueNow } = await overdueQ;
 
   return (
@@ -239,8 +256,10 @@ export default async function DeskProgress({ session, teamScope, sp }: DeskProps
           </div>
           <p className="text-xs text-slate-500 mt-1">
             {achieved} of {target} admissions. Progress against the target set
-            for this period. Target is the individual monthly target shown on
-            My Performance — no per-officer target is stored in the database.
+            for this period.{" "}
+            {memberScoped || !teamScope
+              ? "Target is the individual monthly target shown on My Performance — no per-officer target is stored in the database."
+              : "Target is the stored team target (64, from desk_stats / MONTHLY_ADMISSION_TARGET)."}
           </p>
         </Card>
         <Card>

@@ -1,12 +1,36 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import type { SessionUser } from "@/lib/auth";
 import { isContactLogRow, parseContactBody } from "@/components/leads/log-contact-format";
+import {
+  dhakaClock,
+  dhakaDateISO,
+  dhakaMidnightUTC,
+  dhakaParts,
+  type DeskMember,
+} from "./deskShared";
 
 /* ------------------------------------------------------------------ */
 /* Shared data + formatting for the My Admission Desk sections         */
 /* (src/components/desk/*). Rules mirror home/page.tsx (the current    */
 /* desk) and my-calls/page.tsx (the chip rules) so the desk, My Calls  */
 /* and Performance agree. English only; dates DD-MM-YYYY, 12-hour.    */
+/*                                                                     */
+/* TIMEZONE — Asia/Dhaka (UTC+6, no DST). The Vercel servers run UTC,  */
+/* so "today" and every day/month bound here is the Dhaka calendar     */
+/* date, not the server-local date: a Dhaka midnight is the UTC        */
+/* instant 18:00Z the previous day (see dhakaMidnightUTC in            */
+/* deskShared.ts). Before this fix, dayBounds() used the server-local  */
+/* date, so from 18:00–23:59 UTC (00:00–05:59 Dhaka) "today" was a    */
+/* day behind — e.g. at 2026-12-26T19:00Z the desk said Dec 26 while   */
+/* Dhaka was already Dec 27.                                           */
+/*                                                                     */
+/* MEMBER SCOPE — fetchDeskData(session, teamScope, member?): when a    */
+/* member is set (the TL Desk's ?show=<authId> selection), every scope  */
+/* follows that member — leads by owner_id, admissions by followup_by  */
+/* name, handovers to that officer or from that counselor, and         */
+/* isCounselor / officerName from the member. When member is absent,   */
+/* every rule behaves exactly as before (teamScope = whole team,       */
+/* otherwise the session user).                                        */
 /*                                                                     */
 /* Known approximations (also footnoted in the UI where they appear):  */
 /* - "Leads Assigned" = leads created today (there is no assigned_at   */
@@ -26,6 +50,10 @@ export interface DeskProps {
   session: SessionUser;
   teamScope: boolean;
   sp: Record<string, string | string[] | undefined>;
+  /** TL Desk member selection; absent = no member scoping. */
+  member?: DeskMember | null;
+  /** Base path for self-links (tab links etc.); defaults to "/home". */
+  basePath?: string;
 }
 
 export function spStr(
@@ -39,30 +67,37 @@ export function spStr(
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
+/** Dhaka date ("DD-MM-YYYY") of a timestamp or "YYYY-MM-DD" date.
+    A bare "YYYY-MM-DD" parses as UTC midnight, which is 06:00 the
+    same day in Dhaka, so the date is unchanged. */
 export function formatDateDMY(value: string | Date | null | undefined): string {
   if (!value) return "—";
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return "—";
-  return `${pad2(d.getDate())}-${pad2(d.getMonth() + 1)}-${d.getFullYear()}`;
+  const { y, m, day } = dhakaParts(d);
+  return `${pad2(day)}-${pad2(m)}-${y}`;
 }
 
-/** "SATURDAY, 26-12-2026" */
+/** "SATURDAY, 26-12-2026" — weekday and date in Asia/Dhaka. */
 export function formatWeekdayDate(d: Date): string {
-  const day = d
-    .toLocaleDateString("en-US", { weekday: "long" })
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Dhaka",
+    weekday: "long",
+  })
+    .format(d)
     .toUpperCase();
   return `${day}, ${formatDateDMY(d)}`;
 }
 
-/** "07:42 pm" (lowercase am/pm, as in DataBrandix). */
+/** "07:42 pm" (lowercase am/pm, as in DataBrandix) — Dhaka time. */
 export function formatTime12(value: string | Date | null | undefined): string {
   if (!value) return "—";
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return "—";
-  let h = d.getHours();
-  const ampm = h < 12 ? "am" : "pm";
-  h = h % 12 === 0 ? 12 : h % 12;
-  return `${pad2(h)}:${pad2(d.getMinutes())} ${ampm}`;
+  const { hour: h24, minute } = dhakaClock(d);
+  const ampm = h24 < 12 ? "am" : "pm";
+  const h = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${pad2(h)}:${pad2(minute)} ${ampm}`;
 }
 
 /** "26-12-2026, 07:42 pm" */
@@ -106,15 +141,19 @@ export interface DayBounds {
   monthEndStr: string;
 }
 
+/** "Today" and the surrounding bounds in Asia/Dhaka. All Date bounds
+    are Dhaka-midnight UTC instants (00:00 Dhaka = 18:00Z the day
+    before); the YYYY-MM-DD strings are Dhaka dates. Dhaka has no DST,
+    so every bound is exactly 24h apart. */
 export function dayBounds(now = new Date()): DayBounds {
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const { y, m, day } = dhakaParts(now);
+  const todayStart = dhakaMidnightUTC(y, m, day);
   const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
   const tomorrowStart = todayEnd;
   const tomorrowEnd = new Date(todayStart.getTime() + 2 * 24 * 60 * 60 * 1000);
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  const iso = (d: Date) =>
-    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const monthStart = dhakaMidnightUTC(y, m, 1);
+  const monthEnd = dhakaMidnightUTC(y, m + 1, 1);
+  const iso = (d: Date) => dhakaDateISO(d);
   return {
     todayStart,
     todayEnd,
@@ -251,14 +290,21 @@ function deriveReturnedReasonFromNote(body: string): string | null {
 
 export async function fetchDeskData(
   session: SessionUser,
-  teamScope: boolean
+  teamScope: boolean,
+  member?: DeskMember | null
 ): Promise<DeskData> {
   const supabase = await createServerSupabase();
   const bounds = dayBounds();
   const { todayStart, todayEnd, tomorrowStart, tomorrowEnd, monthStart, monthEnd } =
     bounds;
-  const officerName = session.profile?.full_name ?? "";
-  const isCounselor = session.profile?.role === "counselor";
+  // Member scope (TL Desk ?show=) overrides both the team and the
+  // session-user rules below; member.role falls back to the session role.
+  const officerName = member?.name ?? session.profile?.full_name ?? "";
+  const isCounselor =
+    member?.role !== undefined
+      ? member.role === "counselor"
+      : session.profile?.role === "counselor";
+  const memberScoped = !!member;
 
   // Active leads in scope.
   let leadsQ = supabase
@@ -268,7 +314,8 @@ export async function fetchDeskData(
     )
     .not("stage", "in", '("admitted","rejected_lost")')
     .limit(10000);
-  if (!teamScope) leadsQ = leadsQ.eq("owner_id", session.authId);
+  if (memberScoped) leadsQ = leadsQ.eq("owner_id", member.id);
+  else if (!teamScope) leadsQ = leadsQ.eq("owner_id", session.authId);
   const { data: leadsRaw } = await leadsQ;
   const activeLeads = ((leadsRaw ?? []) as DeskLead[]).filter(
     (l) => !ACTIVE_EXCLUDED.includes(l.stage)
@@ -314,8 +361,28 @@ export async function fetchDeskData(
   // Handovers: to_call waiting for the viewer (teamScope = whole team).
   // Non-admins also see handovers they sent (from_officer = their name),
   // so handed-back leads are visible — same as handovers/page.tsx.
+  // A member view shows handovers TO that member plus ones they sent.
   let handoversAll: DeskHandover[] = [];
-  if (teamScope) {
+  if (memberScoped) {
+    const [{ data: toMember }, { data: fromMember }] = await Promise.all([
+      supabase
+        .from("handovers")
+        .select("id, lead_id, status, to_officer_id, from_officer, returned_reason, handed_at")
+        .eq("to_officer_id", member.id)
+        .order("handed_at", { ascending: false })
+        .limit(500),
+      supabase
+        .from("handovers")
+        .select("id, lead_id, status, to_officer_id, from_officer, returned_reason, handed_at")
+        .eq("from_officer", officerName)
+        .order("handed_at", { ascending: false })
+        .limit(500),
+    ]);
+    const byId = new Map<string, DeskHandover>();
+    for (const h of [...((toMember ?? []) as DeskHandover[]), ...((fromMember ?? []) as DeskHandover[])])
+      byId.set(h.id, h);
+    handoversAll = [...byId.values()];
+  } else if (teamScope) {
     const { data } = await supabase
       .from("handovers")
       .select("id, lead_id, status, to_officer_id, from_officer, returned_reason, handed_at")
@@ -413,7 +480,10 @@ export async function fetchDeskData(
     .select("id", { count: "exact", head: true })
     .gte("admitted_on", bounds.monthStartStr)
     .lt("admitted_on", bounds.monthEndStr);
-  if (!teamScope) {
+  if (memberScoped) {
+    admTodayQ = admTodayQ.eq("followup_by", officerName);
+    admMonthQ = admMonthQ.eq("followup_by", officerName);
+  } else if (!teamScope) {
     admTodayQ = admTodayQ.eq("followup_by", officerName);
     admMonthQ = admMonthQ.eq("followup_by", officerName);
   }
@@ -533,8 +603,14 @@ export async function fetchDeskData(
 
 /** Chip predicates shared by DeskToday cards — identical to the My Calls
     chip rules in my-calls/page.tsx (counts over the scope-filtered
-    ACTIVE leads, before any dropdown filter is applied). */
-export function deskCardCounts(data: DeskData): {
+    ACTIVE leads, before any dropdown filter is applied).
+    extraQuery (e.g. "owner=<authId>" or "scope=team") is appended as
+    `&${extraQuery}` to every card href so a drill-down keeps the same
+    scope the desk was showing. */
+export function deskCardCounts(
+  data: DeskData,
+  extraQuery?: string
+): {
   key: string;
   label: string;
   sub: string;
@@ -545,6 +621,7 @@ export function deskCardCounts(data: DeskData): {
   const { activeLeads, contactLogsByLead, latestContactOf, visits, bookings } =
     data;
   const { todayStart, todayEnd } = data.bounds;
+  const suffix = extraQuery ? `&${extraQuery}` : "";
   const hasVisitToday = (leadId: string) =>
     visits.some(
       (v) =>
@@ -559,7 +636,7 @@ export function deskCardCounts(data: DeskData): {
       sub: "Student came back — call now",
       allClearWhenZero: false,
       count: activeLeads.filter((l) => l.re_enquiry_count > 0).length,
-      href: "/my-calls?chip=re_enquire",
+      href: `/my-calls?chip=re_enquire${suffix}`,
     },
     {
       key: "first_contact",
@@ -571,7 +648,7 @@ export function deskCardCounts(data: DeskData): {
           l.stage === "new_lead" &&
           (contactLogsByLead.get(l.id)?.length ?? 0) === 0
       ).length,
-      href: "/my-calls?chip=first_contact",
+      href: `/my-calls?chip=first_contact${suffix}`,
     },
     {
       key: "call_again",
@@ -585,7 +662,7 @@ export function deskCardCounts(data: DeskData): {
         const prospects = parseContactBody(latest.body).prospects;
         return prospects === "maybe" || prospects === "negative";
       }).length,
-      href: "/my-calls?chip=call_again",
+      href: `/my-calls?chip=call_again${suffix}`,
     },
     {
       key: "overdue",
@@ -597,7 +674,7 @@ export function deskCardCounts(data: DeskData): {
           !!l.next_followup_at &&
           new Date(l.next_followup_at).getTime() < todayStart.getTime()
       ).length,
-      href: "/my-calls?chip=overdue",
+      href: `/my-calls?chip=overdue${suffix}`,
     },
     {
       key: "today_followup",
@@ -607,7 +684,7 @@ export function deskCardCounts(data: DeskData): {
       count: activeLeads.filter((l) =>
         inWindow(l.next_followup_at, todayStart, todayEnd)
       ).length,
-      href: "/my-calls?chip=today_followup",
+      href: `/my-calls?chip=today_followup${suffix}`,
     },
     {
       key: "today_visit",
@@ -615,7 +692,7 @@ export function deskCardCounts(data: DeskData): {
       sub: "Visits scheduled for today",
       allClearWhenZero: true,
       count: activeLeads.filter((l) => hasVisitToday(l.id)).length,
-      href: "/my-calls?chip=today_visit",
+      href: `/my-calls?chip=today_visit${suffix}`,
     },
     {
       key: "booking_due",
@@ -630,7 +707,7 @@ export function deskCardCounts(data: DeskData): {
             b.paid_amount < b.target_amount
         )
       ).length,
-      href: "/my-calls?chip=booking_due",
+      href: `/my-calls?chip=booking_due${suffix}`,
     },
     {
       key: "number_fixed",
@@ -642,7 +719,7 @@ export function deskCardCounts(data: DeskData): {
           /number fixed/i.test(n.body)
         )
       ).length,
-      href: "/my-calls?chip=number_fixed",
+      href: `/my-calls?chip=number_fixed${suffix}`,
     },
   ];
 }

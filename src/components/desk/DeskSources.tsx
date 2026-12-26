@@ -52,14 +52,15 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "campus", label: "Campus" },
 ];
 
-export default async function DeskSources({ session, teamScope, sp }: DeskProps) {
+export default async function DeskSources({ session, teamScope, sp, member }: DeskProps) {
   const range = parseDeskRange(sp);
   const filters = parseDeskFilters(sp);
   const tabRaw = firstParam(sp, "dsrctab");
   const tab: TabKey =
     tabRaw === "program" || tabRaw === "campus" ? tabRaw : "source";
   const supabase = await createServerSupabase();
-  const officerName = session.profile?.full_name ?? "";
+  const officerName = member?.name ?? session.profile?.full_name ?? "";
+  const memberScoped = !!member;
 
   const { data: leadsRaw } = await supabase
     .from("leads")
@@ -70,7 +71,8 @@ export default async function DeskSources({ session, teamScope, sp }: DeskProps)
     .order("created_at")
     .limit(10000);
   let leads = (leadsRaw ?? []) as SourceLead[];
-  if (!teamScope) leads = leads.filter((l) => l.owner_id === session.authId);
+  if (memberScoped) leads = leads.filter((l) => l.owner_id === member.id);
+  else if (!teamScope) leads = leads.filter((l) => l.owner_id === session.authId);
   leads = leads.filter(
     (l) =>
       (!filters.dsource || l.source === filters.dsource) &&
@@ -88,7 +90,7 @@ export default async function DeskSources({ session, teamScope, sp }: DeskProps)
   const admittedIds = new Set<string>();
   for (const a of admissionsRaw ?? []) {
     if (a.lead_id && leadIds.has(a.lead_id)) admittedIds.add(a.lead_id);
-    else if (!a.lead_id && !teamScope && a.followup_by === officerName) {
+    else if (!a.lead_id && (memberScoped || !teamScope) && a.followup_by === officerName) {
       // Lead-less admission: cannot be attributed to a group, so it is
       // counted in the total only via the stage-admitted leads below.
     }

@@ -158,6 +158,10 @@ export default async function HandoversPage({
   const seeAll = canSeeAllLeads(session);
   const readOnly = session.profile?.role === "viewer";
   const myName = session.profile?.full_name ?? "";
+  // Admin-only member filter: ?owner=<authId> shows one member's
+  // handovers (the TL Desk drills down here with it). Ignored for
+  // officers / counselors, who always see their own handovers.
+  const ownerParam = seeAll ? (params.owner ?? "") : "";
 
   // Non-admins see handovers addressed TO them plus handovers they sent
   // (from_officer = their name) — a handed-back lead's row is addressed
@@ -195,7 +199,26 @@ export default async function HandoversPage({
       String(b.handed_at).localeCompare(String(a.handed_at))
     );
   }
-  const handovers = handoversRaw;
+  let handovers = handoversRaw;
+
+  // Member view: handovers addressed TO the member, plus handovers they
+  // sent (from_officer_id, falling back to the from_officer name — the
+  // id column exists only after the proposal migration).
+  let ownerName = "";
+  if (ownerParam) {
+    const { data: ownerRow } = await supabase
+      .from("profiles_public")
+      .select("full_name")
+      .eq("id", ownerParam)
+      .limit(1);
+    ownerName = ownerRow?.[0]?.full_name ?? "";
+    handovers = handovers.filter(
+      (h) =>
+        h.to_officer_id === ownerParam ||
+        h.from_officer_id === ownerParam ||
+        (ownerName !== "" && (h.from_officer || "") === ownerName)
+    );
+  }
 
   // Linked leads: phone, email, source, stage and next follow-up for each handover.
   const leadIds = [...new Set(handovers.map((h) => h.lead_id))];
@@ -309,17 +332,21 @@ export default async function HandoversPage({
     status: params.status,
     source: params.source,
     per_page: params.per_page,
+    owner: ownerParam || undefined,
   };
-  const tabHref = (t: "today" | "history") => `/handovers?tab=${t}`;
+  const tabHref = (t: "today" | "history") =>
+    ownerParam ? `/handovers?tab=${t}&owner=${ownerParam}` : `/handovers?tab=${t}`;
 
   return (
     <div className="space-y-4">
       <PageTitle
         title="Handovers"
         subtitle={
-          seeAll
-            ? `${handovers.length} handovers in total`
-            : "Handovers assigned to you"
+          ownerParam
+            ? `Handovers for ${ownerName || "the selected member"} — ${handovers.length} in total`
+            : seeAll
+              ? `${handovers.length} handovers in total`
+              : "Handovers assigned to you"
         }
       />
 
@@ -486,6 +513,7 @@ export default async function HandoversPage({
           <Card>
             <form method="get" className="flex flex-wrap gap-2">
               <input type="hidden" name="tab" value="history" />
+              {ownerParam && <input type="hidden" name="owner" value={ownerParam} />}
               <input
                 name="q"
                 defaultValue={q}
@@ -521,7 +549,14 @@ export default async function HandoversPage({
                 Search
               </button>
               {(q || status || source) && (
-                <Link href="/handovers?tab=history" className="text-sm text-blue-600 font-semibold self-center">
+                <Link
+                  href={
+                    ownerParam
+                      ? `/handovers?tab=history&owner=${ownerParam}`
+                      : "/handovers?tab=history"
+                  }
+                  className="text-sm text-blue-600 font-semibold self-center"
+                >
                   Reset
                 </Link>
               )}

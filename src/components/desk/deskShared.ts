@@ -28,25 +28,47 @@ import type { SessionUser } from "@/lib/auth";
  *   DataBrandix note on this section says "Walk-ins are not counted
  *   here" — so walk_in is excluded from every cohort and is not offered
  *   as a source-filter option.
+ *
+ * TIMEZONE — Asia/Dhaka (UTC+6, no DST). The Vercel servers run UTC,
+ * so every "today" / range bound below is derived from the Dhaka
+ * calendar date, not the server-local date: a Dhaka midnight is stored
+ * as the UTC instant 18:00Z the previous day, and startTs / endTs carry
+ * an explicit +06:00 offset so Postgres compares against Dhaka wall
+ * time. `start` / `end` are always Dhaka-midnight UTC instants, exactly
+ * 24h apart, so day arithmetic stays exact.
+ *
+ * MEMBER SCOPE — DeskProps.member (the TL Desk's ?show=<authId>
+ * selection, src/app/(app)/tl-desk/page.tsx). When member is set, the
+ * funnel / sources / trend cohort is that member's leads only
+ * (owner_id = member.id); when absent, the teamScope rule is unchanged
+ * (teamScope = whole team, otherwise the session user).
  */
+
+export interface DeskMember {
+  id: string;
+  name: string;
+  role?: string;
+}
 
 export interface DeskProps {
   session: SessionUser;
   teamScope: boolean;
   sp: Record<string, string | string[] | undefined>;
+  /** TL Desk member selection; absent = no member scoping. */
+  member?: DeskMember | null;
 }
 
 export type DeskRangeKey = "today" | "period" | "dates";
 
 export interface DeskRange {
   drange: DeskRangeKey;
-  /** Inclusive local dates. */
+  /** Inclusive Dhaka dates, as Dhaka-midnight UTC instants. */
   start: Date;
   end: Date;
-  startISO: string; // YYYY-MM-DD
+  startISO: string; // YYYY-MM-DD (Dhaka)
   endISO: string;
-  startTs: string; // YYYY-MM-DDT00:00:00
-  endTs: string; // YYYY-MM-DDT23:59:59
+  startTs: string; // YYYY-MM-DDT00:00:00+06:00 (Dhaka midnight)
+  endTs: string; // YYYY-MM-DDT23:59:59+06:00 (end of the Dhaka day)
   days: number; // inclusive day count
   label: string; // "01-12-2026 – 26-12-2026"
   dayLabel: string; // "26 days"
@@ -80,45 +102,125 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
+/* ---------------- Asia/Dhaka helpers (UTC+6, no DST) ---------------- */
+
+export const DHAKA_TZ = "Asia/Dhaka";
+/** Fixed UTC offset for Asia/Dhaka (Bangladesh has no DST). */
+export const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000;
+
+/** Dhaka calendar parts (year / 1-based month / day) of an instant. */
+export function dhakaParts(d: Date): { y: number; m: number; day: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: DHAKA_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const get = (t: Intl.DateTimeFormatPart["type"]) =>
+    Number(parts.find((x) => x.type === t)?.value ?? 0);
+  return { y: get("year"), m: get("month"), day: get("day") };
+}
+
+/** "YYYY-MM-DD" Dhaka date of an instant. */
+export function dhakaDateISO(d: Date): string {
+  const { y, m, day } = dhakaParts(d);
+  return `${y}-${pad2(m)}-${pad2(day)}`;
+}
+
+/** Dhaka wall-clock time (24-hour hour, minute) of an instant. */
+export function dhakaClock(d: Date): { hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: DHAKA_TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const get = (t: Intl.DateTimeFormatPart["type"]) =>
+    Number(parts.find((x) => x.type === t)?.value ?? 0);
+  return { hour: get("hour"), minute: get("minute") };
+}
+
+/** UTC instant of Dhaka midnight starting the given Dhaka date
+    (m is 1-based). Date.UTC rolls month 12 over to January, so the
+    next-month call works for December. */
+export function dhakaMidnightUTC(y: number, m: number, d: number): Date {
+  return new Date(Date.UTC(y, m - 1, d) - DHAKA_OFFSET_MS);
+}
+
+/** Start of the Dhaka day containing the instant, as a UTC instant. */
+export function dhakaStartOfDay(d: Date): Date {
+  const { y, m, day } = dhakaParts(d);
+  return dhakaMidnightUTC(y, m, day);
+}
+
+/** Whole-day index of a timestamp's Dhaka date relative to a
+    Dhaka-midnight range start; -1 when unparseable. */
+export function dhakaDayIndex(iso: string, rangeStart: Date): number {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return -1;
+  return Math.round(
+    (dhakaStartOfDay(d).getTime() - rangeStart.getTime()) / 86400000
+  );
+}
+
+/** "YYYY-MM-DDT00:00:00+06:00" — a Dhaka-midnight bound for Postgres
+    timestamptz comparisons (a naive "T00:00:00" would be read as UTC
+    midnight, 6 hours late). */
+export function dhakaDayStartTs(isoDate: string): string {
+  return `${isoDate}T00:00:00+06:00`;
+}
+
+/** "YYYY-MM-DDT23:59:59+06:00" — end of a Dhaka day, inclusive. */
+export function dhakaDayEndTs(isoDate: string): string {
+  return `${isoDate}T23:59:59+06:00`;
+}
+
 export function fmtDMY(d: Date): string {
-  return `${pad2(d.getDate())}-${pad2(d.getMonth() + 1)}-${d.getFullYear()}`;
+  const { y, m, day } = dhakaParts(d);
+  return `${pad2(day)}-${pad2(m)}-${y}`;
 }
 
 function isoOf(d: Date): string {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  return dhakaDateISO(d);
 }
 
+/** Dhaka start-of-day (see dhakaStartOfDay). */
 function startOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  return dhakaStartOfDay(d);
 }
 
+/** Whole days later; exact because Dhaka-midnight instants are always
+    24h apart (no DST). */
 function addDays(d: Date, n: number): Date {
-  const c = new Date(d);
-  c.setDate(c.getDate() + n);
-  return c;
+  return new Date(d.getTime() + n * 86400000);
 }
 
-/** Parse "DD-MM-YYYY" strictly; null when malformed or not a real date. */
+/** Parse "DD-MM-YYYY" strictly; the Dhaka-midnight UTC instant of
+    that Dhaka date, or null when malformed or not a real date. */
 export function parseDMY(value: string): Date | null {
   const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value.trim());
   if (!m) return null;
-  const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  const y = Number(m[3]);
+  const mo = Number(m[2]);
+  const d = Number(m[1]);
+  const check = new Date(Date.UTC(y, mo - 1, d));
   if (
-    d.getFullYear() !== Number(m[3]) ||
-    d.getMonth() !== Number(m[2]) - 1 ||
-    d.getDate() !== Number(m[1])
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== mo - 1 ||
+    check.getUTCDate() !== d
   ) {
     return null;
   }
-  return d;
+  return dhakaMidnightUTC(y, mo, d);
 }
 
 export function parseDeskRange(sp: DeskProps["sp"]): DeskRange {
   const raw = firstParam(sp, "drange");
   const drange: DeskRangeKey =
     raw === "today" || raw === "dates" ? raw : "period";
-  const today = startOfDay(new Date());
-  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+  const today = dhakaStartOfDay(new Date());
+  const { y, m } = dhakaParts(today);
+  const monthStart = dhakaMidnightUTC(y, m, 1);
 
   let start: Date;
   let end: Date;
@@ -155,8 +257,8 @@ export function parseDeskRange(sp: DeskProps["sp"]): DeskRange {
     end,
     startISO: isoOf(start),
     endISO: isoOf(end),
-    startTs: `${isoOf(start)}T00:00:00`,
-    endTs: `${isoOf(end)}T23:59:59`,
+    startTs: dhakaDayStartTs(isoOf(start)),
+    endTs: dhakaDayEndTs(isoOf(end)),
     days,
     label: `${fmtDMY(start)} – ${fmtDMY(end)}`,
     dayLabel: `${days} day${days === 1 ? "" : "s"}`,
@@ -200,6 +302,7 @@ export function deskHref(
     "tab",
     "dview",
     "dtab",
+    "show",
     "drange",
     "dfrom",
     "dto",

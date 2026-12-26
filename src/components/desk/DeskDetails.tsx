@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
-import type { SessionUser } from "@/lib/auth";
 import { Card, EmptyState } from "@/components/ui";
 import { LOST_REASONS } from "@/lib/constants";
 import { isContactLogRow, parseContactBody } from "@/components/leads/log-contact-format";
+import { dhakaDateISO, dhakaMidnightUTC, dhakaParts } from "./deskShared";
+import { type DeskProps } from "./desk-data";
 
 /* ------------------------------------------------------------------ */
 /* DeskDetails — §12: "DETAILS / Breakdown for this month"            */
@@ -18,8 +19,10 @@ import { isContactLogRow, parseContactBody } from "@/components/leads/log-contac
 /* Scoping follows home/page.tsx: officers/counselors see only their   */
 /* own leads (owner_id = session) and only their own contact logs      */
 /* (author_id = session); Super Admin / Coordinator (teamScope) see    */
-/* the whole team. Admissions rows carry the officer's full name in    */
-/* followup_by, not an id, so non-team admission counts filter on it.  */
+/* the whole team. A member selection (TL Desk ?show=) scopes every    */
+/* query to that member instead. Admissions rows carry the officer's   */
+/* full name in followup_by, not an id, so non-team admission counts   */
+/* filter on it. Month / today bounds are Asia/Dhaka (see desk-data).  */
 /*                                                                     */
 /* Fetch caps: leads 10,000 / notes 20,000 / visits 10,000 / bookings  */
 /* 10,000 rows. If live data ever grows past a cap, figures silently   */
@@ -68,13 +71,13 @@ const CAMPUS_LABELS: Record<string, string> = {
   uttara: "Uttara",
 };
 
+/** Dhaka date ("DD-MM-YYYY") of a timestamp. */
 function formatDate(value: string | null): string {
   if (!value) return "—";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
-  const dd = String(d.getDate()).padStart(2, "0");
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  return `${dd}-${mm}-${d.getFullYear()}`;
+  const [y, m, day] = dhakaDateISO(d).split("-");
+  return `${day}-${m}-${y}`;
 }
 
 /** Talk time: minutes logged as "Duration: N min" in contact bodies
@@ -169,28 +172,33 @@ export default async function DeskDetails({
   session,
   teamScope,
   sp,
-}: {
-  session: SessionUser;
-  teamScope: boolean;
-  sp: Record<string, string | string[] | undefined>;
-}) {
+  member,
+  basePath,
+}: DeskProps) {
   const rawTab = Array.isArray(sp.dtab) ? sp.dtab[0] : sp.dtab;
   const dtab: DeskDetailsTab = TABS.some((t) => t.key === rawTab)
     ? (rawTab as DeskDetailsTab)
     : "leads";
 
   const supabase = await createServerSupabase();
-  const officerName = session.profile?.full_name ?? "";
+  const officerName = member?.name ?? session.profile?.full_name ?? "";
+  const memberScoped = !!member;
+  // Month / today bounds in Asia/Dhaka, not the server-local date.
   const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const { y: dhY, m: dhM, day: dhDay } = dhakaParts(now);
+  const monthStart = dhakaMidnightUTC(dhY, dhM, 1);
+  const monthEnd = dhakaMidnightUTC(dhY, dhM + 1, 1);
+  const todayStart = dhakaMidnightUTC(dhY, dhM, dhDay);
   const inMonth = (v: string | null, s: Date = monthStart, e: Date = monthEnd) => {
     if (!v) return false;
     const t = new Date(v).getTime();
     return t >= s.getTime() && t < e.getTime();
   };
-  const monthLabel = now.toLocaleString("en-US", { month: "long", year: "numeric" });
+  const monthLabel = now.toLocaleString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Dhaka",
+  });
 
   // Tab links preserve the page's other search params (range, tab, ...).
   const dtabHref = (key: DeskDetailsTab) => {
@@ -202,7 +210,8 @@ export default async function DeskDetails({
     }
     params.set("dtab", key);
     const qs = params.toString();
-    return qs ? `/home?${qs}` : "/home";
+    const base = basePath ?? "/home";
+    return qs ? `${base}?${qs}` : base;
   };
 
   /* ---------------- Live data (current month) ---------------- */
@@ -212,7 +221,8 @@ export default async function DeskDetails({
       "id, name, stage, created_at, updated_at, next_followup_at, re_enquiry_count, program, program_level, lost_reason, owner_id"
     )
     .limit(10000);
-  if (!teamScope) leadsQ = leadsQ.eq("owner_id", session.authId);
+  if (memberScoped) leadsQ = leadsQ.eq("owner_id", member.id);
+  else if (!teamScope) leadsQ = leadsQ.eq("owner_id", session.authId);
   const { data: leadsRaw } = await leadsQ;
   const allLeads = (leadsRaw ?? []) as ScopedLead[];
   const leadById = new Map(allLeads.map((l) => [l.id, l]));
@@ -228,7 +238,11 @@ export default async function DeskDetails({
     .order("created_at", { ascending: false })
     .limit(20000);
   const allNotes = ((notesRaw ?? []) as NoteRow[]).filter(
-    (n) => scopedIds.has(n.lead_id) && (teamScope || n.author_id === session.authId)
+    (n) =>
+      scopedIds.has(n.lead_id) &&
+      (memberScoped
+        ? n.author_id === member.id
+        : teamScope || n.author_id === session.authId)
   );
   const contactLogs = allNotes.filter((n) => isContactLogRow(n.kind, n.body));
   const monthLogs = contactLogs.filter((n) => inMonth(n.created_at));
@@ -260,10 +274,10 @@ export default async function DeskDetails({
   let admQ = supabase
     .from("admissions")
     .select("id, lead_id, admitted_on, followup_by")
-    .gte("admitted_on", `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, "0")}-01`)
-    .lt("admitted_on", `${monthEnd.getFullYear()}-${String(monthEnd.getMonth() + 1).padStart(2, "0")}-01`)
+    .gte("admitted_on", dhakaDateISO(monthStart))
+    .lt("admitted_on", dhakaDateISO(monthEnd))
     .limit(5000);
-  if (!teamScope) admQ = admQ.eq("followup_by", officerName);
+  if (memberScoped || !teamScope) admQ = admQ.eq("followup_by", officerName);
   const { data: admRaw } = await admQ;
   const admissionLeadIds = new Set(
     ((admRaw ?? []) as { id: string; lead_id: string | null }[])

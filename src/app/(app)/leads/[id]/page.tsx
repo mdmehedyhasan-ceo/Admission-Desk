@@ -3,13 +3,17 @@ import { notFound } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite } from "@/lib/auth";
 import { canAdmit } from "@/lib/can-admit";
-import { Card, Badge, EmptyState } from "@/components/ui";
+import { Card, EmptyState } from "@/components/ui";
 import { SOURCE_LABELS } from "@/lib/constants";
 import { STAGE_EN_LABELS } from "./stage-labels";
 import { LeadDetailActionRow } from "./action-row";
 import { ActivityTimeline } from "./timeline";
 import { MarketingConsentCard } from "./marketing-consent";
 import { AdmissionJourneyCard } from "@/components/leads/AdmissionJourneyCard";
+import { CounselingPanel, type SavedQuote } from "@/components/leads/CounselingPanel";
+import { StudentContactEditCard } from "@/components/leads/StudentContactEditCard";
+import { AcademicDetailsEditCard } from "@/components/leads/AcademicDetailsEditCard";
+import { CareerUniversityCard } from "@/components/leads/CareerUniversityCard";
 import { isContactLogRow, parseContactBody } from "@/components/leads/log-contact-format";
 import { fmtDT, fmtDayMonthTime, isChannelNote } from "./helpers";
 import type { LeadStage } from "@/lib/types";
@@ -23,13 +27,6 @@ export const dynamic = "force-dynamic";
 /* column/table render as "--" or an honest empty state (see the      */
 /* gaps list in the handover report).                                 */
 /* ------------------------------------------------------------------ */
-
-const LEVEL_EN: Record<string, string> = {
-  Undergrad: "Undergraduate",
-  Postgrad: "Postgraduate",
-  Undergraduate: "Undergraduate",
-  Postgraduate: "Postgraduate",
-};
 
 const ROLE_LABELS: Record<string, string> = {
   super_admin: "Super Admin",
@@ -87,70 +84,6 @@ function noteSummary(body: string): string {
   return "—";
 }
 
-function CardIcon({ bg, d }: { bg: string; d: string }) {
-  return (
-    <span className={`w-7 h-7 rounded-lg ${bg} text-white flex items-center justify-center shrink-0`}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-4 h-4" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" d={d} />
-      </svg>
-    </span>
-  );
-}
-
-function CardHead({
-  bg,
-  icon,
-  title,
-}: {
-  bg: string;
-  icon: string;
-  title: string;
-}) {
-  return (
-    <div className="flex items-center gap-2 mb-2">
-      <CardIcon bg={bg} d={icon} />
-      <h2 className="font-bold text-slate-900">{title}</h2>
-      <button
-        type="button"
-        disabled
-        title="Editing this section is not available yet — there is no edit form."
-        className="ml-auto inline-flex items-center gap-1 bg-white border border-slate-300 font-semibold rounded-lg px-2.5 py-1 text-xs text-slate-500 disabled:opacity-60"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-3.5 h-3.5" aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
-        </svg>
-        Edit
-      </button>
-    </div>
-  );
-}
-
-function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex gap-2 py-2.5 border-b border-slate-100 last:border-0 text-sm">
-      <dt className="w-40 shrink-0 text-slate-500">{label}</dt>
-      <dd className="font-medium text-slate-900 break-words min-w-0">{children}</dd>
-    </div>
-  );
-}
-
-function PersonValue({ name, role }: { name: string; role: string | null }) {
-  const initial = name.trim().charAt(0).toUpperCase() || "?";
-  return (
-    <span className="flex items-center gap-2">
-      <span className="w-7 h-7 rounded-full bg-slate-200 text-slate-600 text-xs font-bold flex items-center justify-center shrink-0">
-        {initial}
-      </span>
-      <span>
-        <span className="block leading-tight">{name}</span>
-        {role && <span className="block text-xs text-slate-500 font-normal leading-tight">{role}</span>}
-      </span>
-    </span>
-  );
-}
-
-const TOP_BORDER = "border-t-[3px] border-t-sky-500";
-
 export default async function LeadDetailPage({
   params,
   searchParams,
@@ -201,6 +134,44 @@ export default async function LeadDetailPage({
     .in("role", ["officer", "coordinator", "super_admin"])
     .order("full_name");
 
+  /* Career & University answers live in the proposal-only table
+     lead_career_answers (20261227-lead-career-answers.sql, NOT run):
+     a missing table returns an error here, so the card shows its
+     pending-migration note and the save reports it instead of
+     crashing the page. */
+  const { data: careerAnswers, error: careerError } = await supabase
+    .from("lead_career_answers")
+    .select("question, answer")
+    .eq("lead_id", id)
+    .order("sort_order", { ascending: true });
+  const careerTableMissing = Boolean(careerError);
+
+  /* ---- Counseling Panel data (Task 2, 2026-12-27) ----
+     fee_policies / fee_rates live in the proposal-only migrations
+     (20261225-databrandix-parity.sql, 20261226-fullaccess-kpi-fees.sql,
+     NOT run) and lead_quotes in 20261227-lead-quotes.sql (NOT run):
+     a missing table returns an error here, so the panel shows its
+     honest "not set up yet" states instead of crashing the page.
+     fee_rates is selected with "*" because the two proposal versions
+     differ — the parity version has no registration_fee /
+     per_credit_fee columns, so naming them would fail if it ran first. */
+  const { data: feePolicies, error: feePoliciesError } = await supabase
+    .from("fee_policies")
+    .select("id, name, semester, year, status")
+    .eq("status", "Active")
+    .order("year", { ascending: false });
+  const feeTablesMissing = Boolean(feePoliciesError);
+  const { data: feeRates, error: feeRatesError } = feeTablesMissing
+    ? { data: null, error: null }
+    : await supabase.from("fee_rates").select("*");
+  const feeRatesMissing = Boolean(feeRatesError);
+  const { data: savedQuotes, error: quotesError } = await supabase
+    .from("lead_quotes")
+    .select("*")
+    .eq("lead_id", id)
+    .order("created_at", { ascending: false });
+  const quotesTableMissing = Boolean(quotesError);
+
   const allNotes = notes ?? [];
   const writable = canWrite(session);
   const isAdmin = role === "super_admin" || role === "coordinator";
@@ -209,7 +180,30 @@ export default async function LeadDetailPage({
   /* ---- People ---- */
   const owner = (officers ?? []).find((o) => o.id === lead.owner_id);
   const ownerRole = owner ? ROLE_LABELS[owner.role] ?? owner.role : null;
-  const referrer = admission?.referred_by?.trim() ? admission.referred_by.trim() : "--";
+  /* Guardian / WhatsApp / referrer-name columns exist only after the
+     proposal migrations run (20261225 §1, 20261226-add-lead-parity,
+     20261226-lead-detail-parity §2) — read them best-effort from the
+     select("*") row; missing columns read as undefined. */
+  const leadExtra = lead as {
+    parent_name?: string | null;
+    parent_phone?: string | null;
+    whatsapp_on_mobile?: boolean | null;
+    referrer_name?: string | null;
+    qualification_type?: string | null;
+    previous_institution?: string | null;
+    ssc_gpa?: number | null;
+    hsc_gpa?: number | null;
+    diploma_cgpa?: number | null;
+    diploma_technology?: string | null;
+  };
+  /* The proposal-only academic columns exist only after the pending
+     migrations run — select("*") simply omits missing columns, so the
+     `in` check below detects whether they are live yet. */
+  const academicStorageReady = "qualification_type" in lead && "ssc_gpa" in lead;
+  const referrer =
+    leadExtra.referrer_name?.trim() ||
+    (admission?.referred_by?.trim() ? admission.referred_by.trim() : "") ||
+    "--";
 
   /* ---- Status / stage ---- */
   const isLost = lead.stage === "rejected_lost";
@@ -305,119 +299,108 @@ export default async function LeadDetailPage({
 
       {tab === "profile" && (
         <>
-          {/* Counseling Panel (collapsible live preview — nothing saved) */}
-          <details
-            open
-            className="bg-white rounded-xl border border-slate-200 border-t-[3px] border-t-sky-500 shadow-sm px-4 py-3"
-          >
-            <summary className="flex items-center gap-2 cursor-pointer list-none">
-              <span className="w-7 h-7 rounded-lg bg-violet-500 text-white flex items-center justify-center shrink-0">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-4 h-4" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M8.625 12a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 01-2.555-.337A5.972 5.972 0 015.41 20.97a5.969 5.969 0 01-.474-.065 4.48 4.48 0 00.978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25z" />
-                </svg>
-              </span>
-              <span className="font-bold text-slate-900">Counseling Panel</span>
-              <span className="ml-auto inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2.5 py-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                Live preview — nothing saved
-              </span>
-              <span className="text-slate-400 text-sm" aria-hidden="true">▾</span>
-            </summary>
-            <p className="text-sm text-slate-500 mt-3">
-              No counseling notes have been added for this lead yet.
-            </p>
-          </details>
+          {/* Counseling Panel (Task 2, 2026-12-27) — live preview, nothing
+              saved by Apply; quotes save explicitly to lead_quotes. */}
+          <CounselingPanel
+            leadId={lead.id}
+            program={lead.program ?? ""}
+            programLevel={lead.program_level ?? ""}
+            feePolicies={(feePolicies ?? []).map((p) => ({
+              id: String(p.id),
+              name: String(p.name),
+              semester: String(p.semester),
+              year: Number(p.year) || 0,
+              status: String(p.status),
+            }))}
+            feeRates={feeRatesMissing ? [] : (feeRates ?? []).map((r) => ({
+              id: String(r.id),
+              policy_id: String(r.policy_id),
+              program: String(r.program),
+              level: String(r.level ?? ""),
+              admission_fee: Number(r.admission_fee) || 0,
+              waiver: Number(r.waiver) || 0,
+              registration_fee: Number(r.registration_fee) || 0,
+              per_credit_fee: Number(r.per_credit_fee) || 0,
+            }))}
+            feeTablesMissing={feeTablesMissing || feeRatesMissing}
+            quotes={quotesTableMissing ? [] : (savedQuotes ?? []).map((q): SavedQuote => ({
+              id: String(q.id),
+              program: String(q.program),
+              shift: String(q.shift),
+              fee_category: String(q.fee_category),
+              qualification: String(q.qualification ?? ""),
+              policy_name: String(q.policy_name ?? ""),
+              admission_fee: Number(q.admission_fee) || 0,
+              waiver: Number(q.waiver) || 0,
+              registration_fee: Number(q.registration_fee) || 0,
+              per_credit_fee: Number(q.per_credit_fee) || 0,
+              per_credit_after_waiver: Number(q.per_credit_after_waiver) || 0,
+              paid_during_admission: Number(q.paid_during_admission) || 0,
+              fair_waiver_label: String(q.fair_waiver_label ?? "No fair waiver"),
+              fair_waiver_amount: Number(q.fair_waiver_amount) || 0,
+              other_waiver_label: q.other_waiver_label ? String(q.other_waiver_label) : null,
+              group_waiver_label: q.group_waiver_label ? String(q.group_waiver_label) : null,
+              board_waiver_applied: Boolean(q.board_waiver_applied),
+              created_at: String(q.created_at),
+              created_by_name: String(q.created_by_name ?? ""),
+            }))}
+            quotesTableMissing={quotesTableMissing}
+            writable={writable}
+          />
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
             {/* Left column */}
             <div className="space-y-4">
-              {/* Student & Contact */}
-              <Card className={TOP_BORDER}>
-                <CardHead
-                  bg="bg-blue-600"
-                  icon="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"
-                  title="Student & Contact"
-                />
-                <dl>
-                  <FieldRow label="Name">{lead.name}</FieldRow>
-                  <FieldRow label="Admission Status">
-                    <Badge tone={admission ? "green" : "amber"}>{admissionStatus}</Badge>
-                  </FieldRow>
-                  <FieldRow label="Stage">
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone={stageTone}>{stageLabel}</Badge>
-                      {(lead.re_enquiry_count ?? 0) > 0 && (
-                        <Badge tone="amber">Re-Enquire ×{lead.re_enquiry_count}</Badge>
-                      )}
-                    </span>
-                  </FieldRow>
-                  <FieldRow label="Source">
-                    <Badge tone="blue">{sourceLabel}</Badge>
-                  </FieldRow>
-                  <FieldRow label="Reference (Referrer)">{referrer}</FieldRow>
-                  <FieldRow label="Lead Owner">
-                    {owner ? <PersonValue name={owner.full_name} role={ownerRole} /> : "Unassigned"}
-                  </FieldRow>
-                  <FieldRow label="Added By">--</FieldRow>
-                  <FieldRow label="Education Counselor">--</FieldRow>
-                </dl>
-                <p className="text-xs text-slate-500 mt-2">
-                  Added By and Education Counselor are not stored in the CRM yet, so they show as --.
-                </p>
-                <div className="mt-3 pt-3 border-t border-slate-100">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                    <span className="w-5 h-5 rounded-md bg-sky-500 text-white flex items-center justify-center">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-3 h-3" aria-hidden="true">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-                      </svg>
-                    </span>
-                    Contact &amp; Guardian
-                  </p>
-                  <dl className="mt-1">
-                    <FieldRow label="Mobile">
-                      <span className="flex items-center gap-1.5">
-                        {lead.mobile}
-                        <span className="w-5 h-5 rounded-full bg-green-500 text-white flex items-center justify-center" title="WhatsApp number">
-                          <svg viewBox="0 0 24 24" fill="currentColor" className="w-3 h-3" aria-hidden="true">
-                            <path d="M12 2a10 10 0 00-8.6 15.1L2 22l5.1-1.3A10 10 0 1012 2zm0 18.2a8.2 8.2 0 01-4.2-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1112 20.2zm4.6-6.1c-.3-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1-.2.3-.6.8-.8 1-.1.2-.3.2-.5.1a6.7 6.7 0 01-3.3-2.9c-.3-.4 0-.5.1-.7l.4-.5c.1-.2.1-.3 0-.5l-.8-1.9c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.5.1-.7.3-.2.3-.9.9-.9 2.2s.9 2.5 1.1 2.7c.1.2 1.9 2.9 4.5 4 .6.3 1.1.4 1.5.6.6.2 1.2.2 1.6.1.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2-.1-.1-.3-.2-.5-.3z" />
-                          </svg>
-                        </span>
-                      </span>
-                    </FieldRow>
-                    <FieldRow label="Email">{lead.email || "--"}</FieldRow>
-                  </dl>
-                </div>
-              </Card>
+              {/* Student & Contact — editable card (Task 1, 2026-12-27).
+                  The old CardHead Edit button was hardcoded disabled; this
+                  card owns its own Edit button + inline edit form. */}
+              <StudentContactEditCard
+                lead={{
+                  id: lead.id,
+                  name: lead.name,
+                  mobile: lead.mobile,
+                  email: lead.email ?? "",
+                  source: lead.source,
+                  admissionStatus,
+                  admitted: Boolean(admission),
+                  stageLabel,
+                  stageTone,
+                  reEnquiryCount: lead.re_enquiry_count ?? 0,
+                  sourceLabel,
+                  referrer,
+                  guardianName: leadExtra.parent_name ?? "",
+                  guardianPhone: leadExtra.parent_phone ?? "",
+                  whatsappOnMobile: leadExtra.whatsapp_on_mobile ?? false,
+                  owner: owner
+                    ? { id: owner.id, full_name: owner.full_name, role: owner.role }
+                    : null,
+                  ownerRoleLabel: ownerRole,
+                }}
+                officers={(officers ?? []).map((o) => ({ id: o.id, full_name: o.full_name, role: o.role }))}
+                writable={writable}
+                isAdmin={isAdmin}
+              />
 
-              {/* Academic & Results */}
-              <Card className={TOP_BORDER}>
-                <CardHead
-                  bg="bg-violet-600"
-                  icon="M4.26 10.147a60.436 60.436 0 00-.491 6.347A48.627 48.627 0 0112 20.904a48.627 48.627 0 018.232-4.41 60.46 60.46 0 00-.491-6.347m-15.482 0a50.57 50.57 0 00-2.658-.813A59.905 59.905 0 0112 3.493a59.902 59.902 0 0110.399 5.84c-.896.248-1.783.52-2.658.814m-15.482 0A50.697 50.697 0 0112 13.489a50.702 50.702 0 017.74-3.342M6.75 15a.75.75 0 100-1.5.75.75 0 000 1.5zm0 0v-3.675A55.378 55.378 0 0112 8.443m-7.007 11.55A5.981 5.981 0 006.75 15.75v-1.5"
-                  title="Academic & Results"
-                />
-                <dl>
-                  <FieldRow label="Program Level">
-                    {lead.program_level ? (
-                      <Badge tone="purple">{LEVEL_EN[lead.program_level] ?? lead.program_level}</Badge>
-                    ) : (
-                      "--"
-                    )}
-                  </FieldRow>
-                  <FieldRow label="Interested Program">
-                    {lead.program ? <Badge tone="blue">{lead.program}</Badge> : "--"}
-                  </FieldRow>
-                  <FieldRow label="Qualification">--</FieldRow>
-                  <FieldRow label="SSC GPA">--</FieldRow>
-                  <FieldRow label="HSC GPA">--</FieldRow>
-                  <FieldRow label="Diploma CGPA">--</FieldRow>
-                  <FieldRow label="Diploma Technology">--</FieldRow>
-                  <FieldRow label="Previous Institution">--</FieldRow>
-                </dl>
-                <p className="text-xs text-slate-500 mt-2">
-                  Qualification, GPA and institution details are not stored in the CRM yet, so they show as --.
-                </p>
-              </Card>
+              {/* Academic & Results — editable card (Counseling Panel &
+                  Update Lead Contact build, 2026-12-27). The old CardHead
+                  Edit button was hardcoded disabled; this card owns its
+                  own Edit button + inline Academic Details form. */}
+              <AcademicDetailsEditCard
+                lead={{
+                  id: lead.id,
+                  programLevel: lead.program_level ?? "",
+                  program: lead.program ?? "",
+                  campus: lead.campus ?? null,
+                  qualificationType: leadExtra.qualification_type ?? "",
+                  previousInstitution: leadExtra.previous_institution ?? "",
+                  sscGpa: leadExtra.ssc_gpa ?? null,
+                  hscGpa: leadExtra.hsc_gpa ?? null,
+                  diplomaCgpa: leadExtra.diploma_cgpa ?? null,
+                  diplomaTechnology: leadExtra.diploma_technology ?? "",
+                }}
+                writable={writable}
+                academicStorageReady={academicStorageReady}
+              />
 
               {/* Marketing Consent */}
               <MarketingConsentCard hasEmail={hasEmail} leadId={lead.id} />
@@ -425,15 +408,20 @@ export default async function LeadDetailPage({
 
             {/* Right column */}
             <div className="space-y-4">
-              {/* Career & University */}
-              <Card className={TOP_BORDER}>
-                <CardHead
-                  bg="bg-amber-500"
-                  icon="M20.25 14.787a8.25 8.25 0 01-8.25 8.25 8.25 8.25 0 01-8.25-8.25V8.25m16.5 6.537L12 21.75 3.75 14.787V8.25a8.25 8.25 0 0116.5 0v6.537z"
-                  title="Career & University"
-                />
-                <p className="text-sm text-slate-500">Not answered yet.</p>
-              </Card>
+              {/* Career & University — editable card (Task 1, 2026-12-27).
+                  The old CardHead Edit button was hardcoded disabled and the
+                  body was only "Not answered yet."; this card edits
+                  free-form question/answer pairs stored in the proposal-only
+                  lead_career_answers table. */}
+              <CareerUniversityCard
+                leadId={lead.id}
+                answers={(careerAnswers ?? []).map((a) => ({
+                  question: (a as { question: string }).question ?? "",
+                  answer: (a as { answer: string }).answer ?? "",
+                }))}
+                tableMissing={careerTableMissing}
+                writable={writable}
+              />
 
               {/* Admission Journey — editable card (screenshot 2) */}
               <AdmissionJourneyCard
@@ -444,6 +432,7 @@ export default async function LeadDetailPage({
                 lastContactText={lastContactText}
                 prospect={latestProspect}
                 nextFollowupText={journeyNextFollowup}
+                nextFollowupAt={lead.next_followup_at ?? null}
                 campus={lead.campus ?? null}
                 lostReason={lead.lost_reason ?? null}
                 writable={writable}

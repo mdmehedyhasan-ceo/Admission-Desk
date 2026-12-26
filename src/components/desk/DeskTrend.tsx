@@ -8,6 +8,9 @@ import {
   deskHref,
   fmtDMY,
   fmtRate,
+  dhakaParts,
+  dhakaMidnightUTC,
+  dhakaStartOfDay,
   type DeskProps,
 } from "./deskShared";
 
@@ -56,21 +59,22 @@ interface Bucket {
   end: Date; // inclusive, local
 }
 
+/** Dhaka start-of-day of an instant (see deskShared). */
 function startOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  return dhakaStartOfDay(d);
 }
 
+/** Whole days later; exact — Dhaka-midnight instants are 24h apart. */
 function addDays(d: Date, n: number): Date {
-  const c = new Date(d);
-  c.setDate(c.getDate() + n);
-  return c;
+  return new Date(d.getTime() + n * 86400000);
 }
 
 function weekBuckets(start: Date, end: Date): Bucket[] {
   const out: Bucket[] = [];
-  // Monday of the week containing start.
-  const day = start.getDay(); // 0 = Sunday
-  let monday = addDays(start, -((day + 6) % 7));
+  // Monday of the week containing start (weekday of the Dhaka date).
+  const { y, m, day } = dhakaParts(start);
+  const dayOfWeek = new Date(Date.UTC(y, m - 1, day)).getUTCDay(); // 0 = Sunday
+  let monday = addDays(start, -((dayOfWeek + 6) % 7));
   while (monday.getTime() <= end.getTime()) {
     const sunday = addDays(monday, 6);
     const bs = monday.getTime() < start.getTime() ? start : monday;
@@ -92,28 +96,32 @@ const MONTH_NAMES = [
 
 function monthBuckets(start: Date, end: Date): Bucket[] {
   const out: Bucket[] = [];
-  let cur = new Date(start.getFullYear(), start.getMonth(), 1);
+  const sp = dhakaParts(start);
+  let cur = dhakaMidnightUTC(sp.y, sp.m, 1);
   while (cur.getTime() <= end.getTime()) {
-    const monthEnd = new Date(cur.getFullYear(), cur.getMonth() + 1, 0);
+    const cp = dhakaParts(cur);
+    const monthEnd = dhakaMidnightUTC(cp.y, cp.m + 1, 1);
+    const lastDay = new Date(monthEnd.getTime() - 86400000);
     const bs = cur.getTime() < start.getTime() ? start : cur;
-    const be = monthEnd.getTime() > end.getTime() ? end : monthEnd;
+    const be = lastDay.getTime() > end.getTime() ? end : lastDay;
     out.push({
-      label: `${MONTH_NAMES[cur.getMonth()]} ${cur.getFullYear()}`,
+      label: `${MONTH_NAMES[cp.m - 1]} ${cp.y}`,
       start: startOfDay(bs),
       end: startOfDay(be),
     });
-    cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+    cur = monthEnd;
   }
   return out;
 }
 
-export default async function DeskTrend({ session, teamScope, sp }: DeskProps) {
+export default async function DeskTrend({ session, teamScope, sp, member }: DeskProps) {
   const range = parseDeskRange(sp);
   const filters = parseDeskFilters(sp);
   const trendRaw = firstParam(sp, "dtrend");
   const trend: TrendKey = trendRaw === "monthly" ? "monthly" : "weekly";
   const supabase = await createServerSupabase();
-  const officerName = session.profile?.full_name ?? "";
+  const officerName = member?.name ?? session.profile?.full_name ?? "";
+  const memberScoped = !!member;
 
   const { data: leadsRaw } = await supabase
     .from("leads")
@@ -124,7 +132,8 @@ export default async function DeskTrend({ session, teamScope, sp }: DeskProps) {
     .order("created_at")
     .limit(10000);
   let leads = (leadsRaw ?? []) as TrendLead[];
-  if (!teamScope) leads = leads.filter((l) => l.owner_id === session.authId);
+  if (memberScoped) leads = leads.filter((l) => l.owner_id === member.id);
+  else if (!teamScope) leads = leads.filter((l) => l.owner_id === session.authId);
   leads = leads.filter(
     (l) =>
       (!filters.dsource || l.source === filters.dsource) &&
@@ -138,11 +147,11 @@ export default async function DeskTrend({ session, teamScope, sp }: DeskProps) {
   // viewer's own leads (ids fetched separately, since the admission's
   // lead may have been assigned before this range).
   let ownLeadIds: Set<string> | null = null;
-  if (!teamScope) {
+  if (memberScoped || !teamScope) {
     const { data: idsRaw } = await supabase
       .from("leads")
       .select("id")
-      .eq("owner_id", session.authId)
+      .eq("owner_id", memberScoped ? member.id : session.authId)
       .limit(10000);
     ownLeadIds = new Set((idsRaw ?? []).map((r) => r.id as string));
   }
@@ -153,7 +162,7 @@ export default async function DeskTrend({ session, teamScope, sp }: DeskProps) {
     .lte("admitted_on", range.endISO)
     .limit(5000);
   const admissions = (admissionsRaw ?? []).filter((a) => {
-    if (teamScope) return true;
+    if (!memberScoped && teamScope) return true;
     if (a.lead_id) return ownLeadIds?.has(a.lead_id) ?? false;
     return a.followup_by === officerName;
   });
