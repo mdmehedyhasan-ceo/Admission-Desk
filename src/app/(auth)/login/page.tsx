@@ -4,10 +4,10 @@ export const dynamic = "force-dynamic";
 
 const URL_ERRORS: Record<string, string> = {
   "not-approved":
-    "আপনার রেজিস্ট্রেশন এখনো অনুমোদন হয়নি। Super Admin বা Coordinator অনুমোদন দিলে লগইন হবে।",
-  profile: "প্রোফাইল পাওয়া যায়নি — Coordinator-এর সাথে যোগাযোগ করুন।",
+    "Your registration has not been approved yet. You will be able to log in once a Super Admin or Coordinator approves it.",
+  profile: "Profile not found — please contact the Coordinator.",
   "reset-link":
-    "পাসওয়ার্ড রিসেটের লিংকটি মেয়াদোত্তীর্ণ বা ভুল — আবার লিংক পাঠান।",
+    "The password reset link has expired or is invalid — please request a new link.",
 };
 
 export default async function LoginPage({

@@ -1,7 +1,7 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth";
 import { PageTitle, Card, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
-import { formatDateTimeBn } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { createAppreciation } from "../actions";
 
 export const dynamic = "force-dynamic";
@@ -21,39 +21,39 @@ export default async function AppreciationsPage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="অভিনন্দন" subtitle={`${list?.length ?? 0}টি অভিনন্দন`} />
+      <PageTitle title="Appreciations" subtitle={`${list?.length ?? 0} appreciations`} />
 
       {isCoordinator && (
         <Card>
-          <h2 className="font-bold mb-3">অভিনন্দন দিন</h2>
+          <h2 className="font-bold mb-3">Give Appreciation</h2>
           <form action={createAppreciation} className="flex flex-wrap gap-2 items-end">
             <div className="flex-1 min-w-40">
-              <label className={labelCls} htmlFor="user_name">নাম *</label>
-              <input id="user_name" name="user_name" required placeholder="কর্মীর নাম" className={inputCls} />
+              <label className={labelCls} htmlFor="user_name">Name *</label>
+              <input id="user_name" name="user_name" required placeholder="Employee name" className={inputCls} />
             </div>
             <div className="flex-1 min-w-40">
-              <label className={labelCls} htmlFor="kind">ধরন</label>
-              <input id="kind" name="kind" placeholder="যেমন: 1st Years Working Anniversary" className={inputCls} />
+              <label className={labelCls} htmlFor="kind">Type</label>
+              <input id="kind" name="kind" placeholder="e.g. 1st Year Work Anniversary" className={inputCls} />
             </div>
             <div className="flex-1 min-w-48">
-              <label className={labelCls} htmlFor="message">বার্তা *</label>
-              <input id="message" name="message" required placeholder="অভিনন্দন বার্তা" className={inputCls} />
+              <label className={labelCls} htmlFor="message">Message *</label>
+              <input id="message" name="message" required placeholder="Appreciation message" className={inputCls} />
             </div>
-            <button type="submit" className={btnPrimary}>দিন</button>
+            <button type="submit" className={btnPrimary}>Give</button>
           </form>
         </Card>
       )}
 
       {(list ?? []).length === 0 ? (
-        <Card><EmptyState text="কোনো অভিনন্দন নেই।" /></Card>
+        <Card><EmptyState text="No appreciations yet." /></Card>
       ) : (
         <div className="space-y-2">
           {(list ?? []).map((a) => (
             <Card key={a.id}>
               <p className="font-bold">🏆 {a.user_name}</p>
-              {a.kind && <p className="text-sm text-su-purple font-semibold">{a.kind}</p>}
+              {a.kind && <p className="text-sm text-[#2563EB] font-semibold">{a.kind}</p>}
               <p className="text-sm text-slate-700 mt-1">{a.message}</p>
-              <p className="text-xs text-slate-500 mt-1">{formatDateTimeBn(a.given_at)}</p>
+              <p className="text-xs text-slate-500 mt-1">{formatDateTime(a.given_at)}</p>
             </Card>
           ))}
         </div>

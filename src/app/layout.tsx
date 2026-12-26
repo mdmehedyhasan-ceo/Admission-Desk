@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Admission Desk — Sonargaon University",
-  description: "ভর্তি লিড, ফলো-আপ, ভিজিট, সিট বুকিং ও ভর্তি — অ্যাডমিশন অফিসের CRM",
+  description: "Admission leads, follow-ups, visits, seat bookings and admissions — the admission office's CRM",
   icons: {
     icon: FAVICON_DATA_URI,
     apple: LOGO_DATA_URI,

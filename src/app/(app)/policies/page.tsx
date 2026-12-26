@@ -2,7 +2,7 @@ import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth";
 import { PageTitle, Card, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
-import { formatDateTimeBn } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { createPolicy } from "../assets/actions";
 
 export const dynamic = "force-dynamic";
@@ -22,33 +22,33 @@ export default async function PoliciesPage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="পলিসি সেন্টার" subtitle={`${policies?.length ?? 0}টি পলিসি`} />
+      <PageTitle title="Policy Center" subtitle={`${policies?.length ?? 0} policies`} />
 
       {isCoordinator && (
         <Card>
-          <h2 className="font-bold mb-3">নতুন পলিসি</h2>
+          <h2 className="font-bold mb-3">New Policy</h2>
           <form action={createPolicy} className="space-y-3">
             <div>
-              <label className={labelCls} htmlFor="title">শিরোনাম *</label>
-              <input id="title" name="title" required placeholder="পলিসির শিরোনাম" className={inputCls} />
+              <label className={labelCls} htmlFor="title">Title *</label>
+              <input id="title" name="title" required placeholder="Policy title" className={inputCls} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="body">বিষয়বস্তু</label>
-              <textarea id="body" name="body" rows={4} placeholder="পলিসির বিষয়বস্তু…" className={inputCls} />
+              <label className={labelCls} htmlFor="body">Content</label>
+              <textarea id="body" name="body" rows={4} placeholder="Policy content…" className={inputCls} />
             </div>
             <div className="flex flex-wrap gap-2 items-end">
               <div className="flex-1 min-w-40">
-                <label className={labelCls} htmlFor="departments">বিভাগ</label>
+                <label className={labelCls} htmlFor="departments">Department</label>
                 <input id="departments" name="departments" defaultValue="All" placeholder="All / SU Admission" className={inputCls} />
               </div>
-              <button type="submit" className={btnPrimary}>প্রকাশ করুন</button>
+              <button type="submit" className={btnPrimary}>Publish</button>
             </div>
           </form>
         </Card>
       )}
 
       {(policies ?? []).length === 0 ? (
-        <Card><EmptyState text="কোনো পলিসি নেই।" /></Card>
+        <Card><EmptyState text="No policies yet." /></Card>
       ) : (
         <div className="space-y-2">
           {(policies ?? []).map((p) => (
@@ -56,7 +56,7 @@ export default async function PoliciesPage() {
               <Card className="hover:shadow-md transition-shadow">
                 <p className="font-bold">{p.title}</p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  বিভাগ: {p.departments} • {formatDateTimeBn(p.published_at)}
+                  Department: {p.departments} • {formatDateTime(p.published_at)}
                 </p>
                 <p className="text-sm text-slate-600 mt-1 line-clamp-2">{p.body}</p>
               </Card>

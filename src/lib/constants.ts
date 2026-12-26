@@ -1,35 +1,76 @@
 import type { Campus, LeadSource, LeadStage, Temperature } from "./types";
 
 export const STAGES: { value: LeadStage; label: string }[] = [
-  { value: "new_lead", label: "নতুন লিড" },
-  { value: "in_contact", label: "যোগাযোগে" },
-  { value: "hot_call", label: "হট কল" },
-  { value: "visit_scheduled", label: "ভিজিট নির্ধারিত" },
-  { value: "visited", label: "ভিজিট হয়েছে" },
-  { value: "admitted", label: "ভর্তি হয়েছে" },
-  { value: "rejected_lost", label: "হারানো" },
+  { value: "new_lead", label: "New Lead" },
+  { value: "in_contact", label: "Stay In Contact" },
+  { value: "hot_call", label: "Hot Call" },
+  { value: "visit_scheduled", label: "Schedule Visit" },
+  { value: "visited", label: "Visited" },
+  { value: "admitted", label: "Admission Confirmed" },
+  { value: "rejected_lost", label: "Lost" },
 ];
 
 export const STAGE_LABELS: Record<LeadStage, string> = Object.fromEntries(
   STAGES.map((s) => [s.value, s.label])
 ) as Record<LeadStage, string>;
 
+export type PillTone =
+  | "blue"
+  | "green"
+  | "amber"
+  | "red"
+  | "slate"
+  | "teal"
+  | "purple";
+
+/** Stage -> soft pill tone (used by StagePill). */
+export const STAGE_TONES: Record<LeadStage, PillTone> = {
+  new_lead: "blue",
+  in_contact: "slate",
+  hot_call: "amber",
+  visit_scheduled: "teal",
+  visited: "blue",
+  admitted: "green",
+  rejected_lost: "red",
+};
+
 export const SOURCES: { value: LeadSource; label: string }[] = [
-  { value: "web", label: "Web" },
+  { value: "web", label: "Website" },
   { value: "facebook", label: "Facebook" },
   { value: "referral", label: "Referral" },
   { value: "walk_in", label: "Walk-in" },
-  { value: "phone", label: "Phone" },
+  { value: "phone", label: "Phone Call" },
 ];
 
 export const SOURCE_LABELS: Record<LeadSource, string> = Object.fromEntries(
   SOURCES.map((s) => [s.value, s.label])
 ) as Record<LeadSource, string>;
 
+/**
+ * Source filter options as shown in DataBrandix. "Meta Ads", "Google Ads"
+ * and "WhatsApp" are display-only values with no matching DB source, so
+ * they map to the closest stored source: Meta Ads -> facebook,
+ * Google Ads -> web, WhatsApp -> phone.
+ */
+export const SOURCE_FILTER_OPTIONS: {
+  value: string;
+  label: string;
+  mapsTo: LeadSource;
+}[] = [
+  { value: "meta_ads", label: "Meta Ads", mapsTo: "facebook" },
+  { value: "google_ads", label: "Google Ads", mapsTo: "web" },
+  { value: "web", label: "Website", mapsTo: "web" },
+  { value: "walk_in", label: "Walk-in", mapsTo: "walk_in" },
+  { value: "referral", label: "Referral", mapsTo: "referral" },
+  { value: "phone", label: "Phone Call", mapsTo: "phone" },
+  { value: "facebook", label: "Facebook", mapsTo: "facebook" },
+  { value: "whatsapp", label: "WhatsApp", mapsTo: "phone" },
+];
+
 export const CAMPUSES: { value: Campus; label: string }[] = [
-  { value: "mohakhali", label: "মোহাখালী" },
-  { value: "panthapath", label: "পান্থপথ" },
-  { value: "uttara", label: "উত্তরা" },
+  { value: "mohakhali", label: "Mohakhali" },
+  { value: "panthapath", label: "Panthapath" },
+  { value: "uttara", label: "Uttara" },
 ];
 
 export const CAMPUS_LABELS: Record<Campus, string> = Object.fromEntries(
@@ -37,49 +78,53 @@ export const CAMPUS_LABELS: Record<Campus, string> = Object.fromEntries(
 ) as Record<Campus, string>;
 
 export const TEMPERATURE_LABELS: Record<Temperature, string> = {
-  hot: "হট",
+  hot: "Hot",
   warm: "Warm",
   cold: "Cold",
 };
 
-/** Sub-programs seen on DataBrandix Lead Contacts (More filters). */
+/** Programs as listed in the DataBrandix Lead Contacts filter (spec §3). */
 export const PROGRAMS = [
-  "BSc CSE",
-  "BSc EEE",
-  "BSc ME",
-  "BSc CE",
-  "BSc Textile",
-  "BBA",
-  "BSc AMT",
-  "BSc FDT",
-  "LLB",
-  "BA Bangla",
-  "BSc BARC",
-  "BSc NAME",
-  "BA JMS",
-  "MBA",
-  "EMBA",
-  "MSc CS",
-  "MSCS",
-  "MSc CSE",
-  "LLM",
-  "MSc Economics",
-  "B.Arch",
-  "BSc Pharmacy",
-  "BA English",
+  "UG - CSE",
+  "UG - EEE",
+  "UG - ME",
+  "UG - Civil",
+  "UG - Textile",
+  "UG - BBA",
+  "UG - AMT",
+  "UG - FDT",
+  "UG - NAME",
+  "UG - BARC",
+  "UG - BANGLA",
+  "UG - LLB",
+  "UG - JMS",
+  "PG - MBA",
+  "PG - EMBA",
+  "PG - RMBA",
+  "PG - MSCM",
+  "PG - MBM",
+  "PG - MTFM",
+  "PG - MAM",
+  "PG - MAMS",
+  "PG - LLM",
+  "Test Data",
 ];
 
+/** Lost reasons (spec §7). */
 export const LOST_REASONS = [
+  "Course Changed",
+  "Not interested",
+  "Financial Issue",
+  "Wrong Number",
+  "No Response",
+  "Already Admitted Elsewhere",
+  "Family Issue",
+  "No Follow-up Required",
+  "Low GPA",
+  "Already Admitted",
+  "Location Issue",
+  "Bad Contact",
   "Other",
-  "Chose another university",
-  "No longer interested",
-  "Not eligible",
-  "Unreachable",
-  "Location",
-  "Chose another program",
-  "Bad contact",
-  "Fee too high",
-  "Financial constraints",
 ];
 
 export const VISIT_STATUSES = [
@@ -116,9 +161,9 @@ export const LEAVE_TYPE_LABELS: Record<string, string> = Object.fromEntries(
 ) as Record<string, string>;
 
 export const LEAVE_STATUS_LABELS: Record<string, string> = {
-  pending: "অপেক্ষায়",
-  approved: "অনুমোদিত",
-  rejected: "বাতিল",
+  pending: "Pending",
+  approved: "Approved",
+  rejected: "Rejected",
 };
 
 export const SHIFT_TYPES = [

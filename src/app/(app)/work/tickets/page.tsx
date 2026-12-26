@@ -1,7 +1,7 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
-import { formatDateTimeBn } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { TICKET_STATUSES, TICKET_STATUS_LABELS } from "@/lib/constants";
 import { createTicket, updateTicketStatus } from "../actions";
 
@@ -31,16 +31,16 @@ export default async function TicketsPage({
 
   return (
     <div className="space-y-4">
-      <PageTitle title="টিকিট" subtitle={`${tickets?.length ?? 0}টি টিকিট`} />
+      <PageTitle title="Tickets" subtitle={`${tickets?.length ?? 0} tickets`} />
 
       <Card>
         <div className="flex flex-wrap gap-2">
-          <a href="/work/tickets" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!status ? "bg-su-purple text-white" : "bg-slate-100"}`}>সব</a>
+          <a href="/work/tickets" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!status ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}>All</a>
           {TICKET_STATUSES.map((s) => (
             <a
               key={s}
               href={`/work/tickets?status=${s}`}
-              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${status === s ? "bg-su-purple text-white" : "bg-slate-100"}`}
+              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${status === s ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}
             >
               {TICKET_STATUS_LABELS[s]}
             </a>
@@ -50,19 +50,19 @@ export default async function TicketsPage({
 
       {writable && (
         <Card>
-          <h2 className="font-bold mb-3">নতুন টিকিট</h2>
+          <h2 className="font-bold mb-3">New Ticket</h2>
           <form action={createTicket} className="space-y-3">
             <div>
-              <label className={labelCls} htmlFor="title">শিরোনাম *</label>
-              <input id="title" name="title" required placeholder="সমস্যার শিরোনাম" className={inputCls} />
+              <label className={labelCls} htmlFor="title">Title *</label>
+              <input id="title" name="title" required placeholder="Issue title" className={inputCls} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="description">বিবরণ</label>
-              <textarea id="description" name="description" rows={3} placeholder="সমস্যার বিবরণ লিখুন…" className={inputCls} />
+              <label className={labelCls} htmlFor="description">Description</label>
+              <textarea id="description" name="description" rows={3} placeholder="Describe the issue…" className={inputCls} />
             </div>
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className={labelCls} htmlFor="priority">অগ্রাধিকার</label>
+                <label className={labelCls} htmlFor="priority">Priority</label>
                 <select id="priority" name="priority" className={inputCls}>
                   <option value="high">High</option>
                   <option value="medium">Medium</option>
@@ -70,21 +70,21 @@ export default async function TicketsPage({
                 </select>
               </div>
               <div>
-                <label className={labelCls} htmlFor="channel">চ্যানেল</label>
+                <label className={labelCls} htmlFor="channel">Channel</label>
                 <input id="channel" name="channel" placeholder="Phone / Web" className={inputCls} />
               </div>
               <div>
-                <label className={labelCls} htmlFor="type">ধরন</label>
+                <label className={labelCls} htmlFor="type">Type</label>
                 <input id="type" name="type" placeholder="Technical / General" className={inputCls} />
               </div>
             </div>
-            <button type="submit" className={btnPrimary}>টিকিট তৈরি করুন</button>
+            <button type="submit" className={btnPrimary}>Create Ticket</button>
           </form>
         </Card>
       )}
 
       {(tickets ?? []).length === 0 ? (
-        <Card><EmptyState text="কোনো টিকিট নেই।" /></Card>
+        <Card><EmptyState text="No tickets yet." /></Card>
       ) : (
         <div className="space-y-2">
           {(tickets ?? []).map((t) => (
@@ -94,7 +94,7 @@ export default async function TicketsPage({
                   <p className="font-bold">{t.title}</p>
                   {t.description && <p className="text-sm text-slate-700 mt-0.5">{t.description}</p>}
                   <p className="text-xs text-slate-500 mt-1">
-                    {t.type || "—"} • {t.channel || "—"} • দায়িত্বে: {t.assigned_to || "—"} • {formatDateTimeBn(t.created_at)}
+                    {t.type || "—"} • {t.channel || "—"} • Assigned to: {t.assigned_to || "—"} • {formatDateTime(t.created_at)}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1 shrink-0">
@@ -108,12 +108,12 @@ export default async function TicketsPage({
                 <form action={updateTicketStatus} className="flex flex-wrap gap-2 mt-3">
                   <input type="hidden" name="id" value={t.id} />
                   {t.status !== "resolved" && (
-                    <button type="submit" name="status" value="resolved" className="bg-green-600 text-white text-sm font-bold rounded-xl px-3 py-2">সমাধান হয়েছে</button>
+                    <button type="submit" name="status" value="resolved" className="bg-green-600 text-white text-sm font-bold rounded-xl px-3 py-2">Resolved</button>
                   )}
                   {t.status === "open" && (
                     <button type="submit" name="status" value="pending" className="bg-white border border-slate-300 text-sm font-semibold rounded-xl px-3 py-2">Pending</button>
                   )}
-                  <button type="submit" name="status" value="closed" className="bg-white border border-slate-300 text-sm font-semibold rounded-xl px-3 py-2">বন্ধ করুন</button>
+                  <button type="submit" name="status" value="closed" className="bg-white border border-slate-300 text-sm font-semibold rounded-xl px-3 py-2">Close</button>
                 </form>
               )}
             </Card>

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
-import { formatDateBn } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { TASK_STATUSES, TASK_STATUS_LABELS } from "@/lib/constants";
 import { createTask, updateTaskStatus } from "../actions";
 
@@ -39,17 +39,17 @@ export default async function TasksPage({
 
   return (
     <div className="space-y-4">
-      <PageTitle title="টাস্ক" subtitle={`${tasks?.length ?? 0}টি টাস্ক`} />
+      <PageTitle title="Tasks" subtitle={`${tasks?.length ?? 0} tasks`} />
 
       <Card>
         <div className="flex flex-wrap gap-2">
-          <Link href="/work/tasks" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!status && !mine ? "bg-su-purple text-white" : "bg-slate-100"}`}>সব</Link>
-          <Link href="/work/tasks?mine=1" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${mine ? "bg-su-purple text-white" : "bg-slate-100"}`}>আমার টাস্ক</Link>
+          <Link href="/work/tasks" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!status && !mine ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}>All</Link>
+          <Link href="/work/tasks?mine=1" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${mine ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}>My Tasks</Link>
           {TASK_STATUSES.map((s) => (
             <Link
               key={s}
               href={`/work/tasks?status=${s}`}
-              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${status === s ? "bg-su-purple text-white" : "bg-slate-100"}`}
+              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${status === s ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}
             >
               {TASK_STATUS_LABELS[s]}
             </Link>
@@ -59,14 +59,14 @@ export default async function TasksPage({
 
       {writable && (
         <Card>
-          <h2 className="font-bold mb-3">নতুন টাস্ক</h2>
+          <h2 className="font-bold mb-3">New Task</h2>
           <form action={createTask} className="flex flex-wrap gap-2 items-end">
             <div className="flex-1 min-w-48">
-              <label className={labelCls} htmlFor="title">শিরোনাম *</label>
-              <input id="title" name="title" required placeholder="টাস্কের শিরোনাম" className={inputCls} />
+              <label className={labelCls} htmlFor="title">Title *</label>
+              <input id="title" name="title" required placeholder="Task title" className={inputCls} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="project_id">প্রজেক্ট</label>
+              <label className={labelCls} htmlFor="project_id">Project</label>
               <select id="project_id" name="project_id" className={inputCls} defaultValue="">
                 <option value="">—</option>
                 {(projects ?? []).map((p) => (
@@ -75,7 +75,7 @@ export default async function TasksPage({
               </select>
             </div>
             <div>
-              <label className={labelCls} htmlFor="assigned_to">দায়িত্বে</label>
+              <label className={labelCls} htmlFor="assigned_to">Assigned To</label>
               <select id="assigned_to" name="assigned_to" className={inputCls} defaultValue="">
                 <option value="">—</option>
                 {(officers ?? []).map((o) => (
@@ -84,7 +84,7 @@ export default async function TasksPage({
               </select>
             </div>
             <div>
-              <label className={labelCls} htmlFor="priority">অগ্রাধিকার</label>
+              <label className={labelCls} htmlFor="priority">Priority</label>
               <select id="priority" name="priority" className={inputCls}>
                 <option value="high">High</option>
                 <option value="medium">Medium</option>
@@ -92,23 +92,23 @@ export default async function TasksPage({
               </select>
             </div>
             <div>
-              <label className={labelCls} htmlFor="due_date">শেষ তারিখ</label>
+              <label className={labelCls} htmlFor="due_date">Due Date</label>
               <input id="due_date" name="due_date" type="date" className={inputCls} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="estimated_hours">আনুমানিক ঘণ্টা</label>
+              <label className={labelCls} htmlFor="estimated_hours">Estimated Hours</label>
               <input id="estimated_hours" name="estimated_hours" type="number" step="0.5" className={inputCls + " !w-24"} />
             </div>
-            <button type="submit" className={btnPrimary}>তৈরি করুন</button>
+            <button type="submit" className={btnPrimary}>Create</button>
           </form>
           <p className="text-xs text-slate-500 mt-2">
-            প্রজেক্ট ও দায়িত্বপ্রাপ্তের নাম স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়।
+            Project and assignee names are saved automatically.
           </p>
         </Card>
       )}
 
       {(tasks ?? []).length === 0 ? (
-        <Card><EmptyState text="কোনো টাস্ক নেই।" /></Card>
+        <Card><EmptyState text="No tasks yet." /></Card>
       ) : (
         <div className="space-y-2">
           {(tasks ?? []).map((t) => (
@@ -117,11 +117,11 @@ export default async function TasksPage({
                 <div className="min-w-0">
                   <p className="font-bold">{t.title}</p>
                   <p className="text-sm text-slate-600">
-                    {t.code} • {t.project_name || "—"} • দায়িত্বে: {t.assigned_to_name || "—"} • দিয়েছেন: {t.assigned_by || "—"}
+                    {t.code} • {t.project_name || "—"} • Assigned to: {t.assigned_to_name || "—"} • Assigned by: {t.assigned_by || "—"}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {t.due_date ? `শেষ: ${formatDateBn(t.due_date)} • ` : ""}
-                    আনুমানিক {t.estimated_hours ?? "—"} ঘণ্টা • লগ {t.hours_logged ?? 0} ঘণ্টা
+                    {t.due_date ? `Due: ${formatDate(t.due_date)} • ` : ""}
+                    Estimated {t.estimated_hours ?? "—"} hours • Logged {t.hours_logged ?? 0} hours
                   </p>
                 </div>
                 <Badge tone={t.status === "completed" ? "green" : t.status === "in_progress" ? "blue" : t.status === "review" ? "amber" : "slate"}>
@@ -132,13 +132,13 @@ export default async function TasksPage({
                 <form action={updateTaskStatus} className="flex flex-wrap gap-2 mt-3">
                   <input type="hidden" name="id" value={t.id} />
                   {t.status === "todo" && (
-                    <button type="submit" name="status" value="in_progress" className="bg-su-purple text-white text-sm font-bold rounded-xl px-3 py-2">শুরু করুন</button>
+                    <button type="submit" name="status" value="in_progress" className="bg-[#2563EB] text-white text-sm font-bold rounded-xl px-3 py-2">Start</button>
                   )}
                   {t.status === "in_progress" && (
-                    <button type="submit" name="status" value="review" className="bg-su-purple text-white text-sm font-bold rounded-xl px-3 py-2">রিভিউতে পাঠান</button>
+                    <button type="submit" name="status" value="review" className="bg-[#2563EB] text-white text-sm font-bold rounded-xl px-3 py-2">Send to Review</button>
                   )}
                   {t.status === "review" && (
-                    <button type="submit" name="status" value="completed" className="bg-green-600 text-white text-sm font-bold rounded-xl px-3 py-2">সম্পন্ন করুন</button>
+                    <button type="submit" name="status" value="completed" className="bg-green-600 text-white text-sm font-bold rounded-xl px-3 py-2">Mark Complete</button>
                   )}
                 </form>
               )}

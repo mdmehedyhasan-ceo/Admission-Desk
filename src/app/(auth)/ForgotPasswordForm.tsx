@@ -11,7 +11,7 @@ export default function ForgotPasswordForm() {
 
   return (
     <form action={formAction} className="space-y-4">
-      <h2 className="text-xl font-bold text-center">পাসওয়ার্ড ভুলে গেছেন?</h2>
+      <h2 className="text-xl font-bold text-center">Forgot password?</h2>
 
       {state.error && (
         <p className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl px-3 py-2.5">
@@ -28,11 +28,11 @@ export default function ForgotPasswordForm() {
       {!state.ok && (
         <>
           <p className="text-sm text-slate-600 text-center">
-            আপনার অ্যাকাউন্টের ইমেইল দিন — পাসওয়ার্ড রিসেটের লিংক পাঠানো হবে।
+            Enter your account email — a password reset link will be sent.
           </p>
           <div>
             <label className="block text-sm font-semibold mb-1" htmlFor="email">
-              ইমেইল
+              Email
             </label>
             <input
               id="email"
@@ -48,17 +48,17 @@ export default function ForgotPasswordForm() {
           <button
             type="submit"
             disabled={pending}
-            className="w-full bg-su-purple text-white font-bold rounded-xl py-3.5 text-base disabled:opacity-60"
+            className="w-full bg-[#2563EB] text-white font-bold rounded-xl py-3.5 text-base disabled:opacity-60"
           >
-            {pending ? "পাঠানো হচ্ছে…" : "রিসেট লিংক পাঠান"}
+            {pending ? "Sending…" : "Send reset link"}
           </button>
         </>
       )}
 
       <p className="text-center text-sm text-slate-600">
-        মনে পড়েছে?{" "}
-        <a href="/login" className="text-su-purple font-bold underline">
-          লগইন করুন
+        Remembered it?{" "}
+        <a href="/login" className="text-[#2563EB] font-bold underline">
+          Log In
         </a>
       </p>
     </form>

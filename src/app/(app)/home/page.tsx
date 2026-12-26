@@ -1,339 +1,493 @@
 import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser } from "@/lib/auth";
-import { PageTitle, Card, StatCard, Badge, EmptyState } from "@/components/ui";
-import { formatDateBn, formatDateTimeBn } from "@/lib/format";
-import { STAGE_LABELS, SOURCE_LABELS } from "@/lib/constants";
-import type { DashboardStats } from "@/lib/types";
+import { requireUser, canSeeAllLeads } from "@/lib/auth";
+import { PageTitle, Card, Badge, EmptyState } from "@/components/ui";
+import type { Lead, Visit } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
+/* ------------------------------------------------------------------ */
+/* Local helpers (English). The shared format.ts only has Bengali      */
+/* formatters, so dates/times are formatted here in DD-MM-YYYY +      */
+/* 12-hour form, matching the DataBrandix style.                       */
+/* ------------------------------------------------------------------ */
+
+const STAGE_LABELS_EN: Record<string, string> = {
+  new_lead: "New Lead",
+  in_contact: "Stay In Contact",
+  hot_call: "Hot Call",
+  visit_scheduled: "Schedule Visit",
+  visited: "Visited",
+  admitted: "Admission Confirmed",
+  rejected_lost: "Lost",
+};
+
+function formatDate(value: string | null): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  return `${dd}-${mm}-${d.getFullYear()}`;
+}
+
+function formatDateTime(value: string | null): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  let h = d.getHours();
+  const ampm = h < 12 ? "am" : "pm";
+  h = h % 12 === 0 ? 12 : h % 12;
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${formatDate(value)}, ${h}:${mm} ${ampm}`;
+}
+
+function formatTaka(amount: number): string {
+  return "৳" + Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function capitalize(value: string | null): string {
+  if (!value) return "—";
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+type RangeKey = "today" | "week" | "month";
+
+const RANGES: { key: RangeKey; label: string }[] = [
+  { key: "today", label: "Today" },
+  { key: "week", label: "This Week" },
+  { key: "month", label: "This Month" },
+];
+
+function rangeBounds(range: RangeKey): { startDate: string; endDate: string; endTs: string } {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const isoDate = (d: Date) =>
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  if (range === "today") {
+    const today = isoDate(now);
+    return { startDate: today, endDate: today, endTs: `${today}T23:59:59` };
+  }
+  if (range === "week") {
+    // Calendar week, Monday to Sunday.
+    const day = now.getDay(); // 0 = Sunday
+    const monday = new Date(now);
+    monday.setDate(now.getDate() - ((day + 6) % 7));
+    const sunday = new Date(monday);
+    sunday.setDate(monday.getDate() + 6);
+    return {
+      startDate: isoDate(monday),
+      endDate: isoDate(sunday),
+      endTs: `${isoDate(sunday)}T23:59:59`,
+    };
+  }
+  const first = new Date(now.getFullYear(), now.getMonth(), 1);
+  const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  return {
+    startDate: isoDate(first),
+    endDate: isoDate(last),
+    endTs: `${isoDate(last)}T23:59:59`,
+  };
+}
+
+/** White card with a coloured left edge, uppercase label, large number. */
+function KpiCard({
+  label,
+  value,
+  sub,
+  edge,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  edge: "amber" | "green" | "blue";
+}) {
+  const edgeCls =
+    edge === "amber"
+      ? "border-l-amber-500"
+      : edge === "green"
+        ? "border-l-green-500"
+        : "border-l-blue-500";
+  return (
+    <div className={`bg-white rounded-xl shadow-card border border-slate-200 border-l-4 ${edgeCls} p-4`}>
+      <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        {label}
+      </p>
+      <p className="text-3xl font-bold leading-tight mt-1 text-slate-900">{value}</p>
+      {sub && <p className="text-xs text-slate-500 mt-1">{sub}</p>}
+    </div>
+  );
+}
+
+const INCENTIVE_PER_ADMISSION = 500;
+
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string; tab?: string }>;
+}) {
+  const params = await searchParams;
+  const range: RangeKey =
+    params.range === "week" || params.range === "month" ? params.range : "today";
+  const tab = params.tab === "reports" ? "reports" : "overview";
+
   const session = await requireUser();
   const supabase = await createServerSupabase();
-  const today = new Date().toISOString().slice(0, 10);
-  const month = today.slice(0, 7);
+  const teamScope = canSeeAllLeads(session); // super_admin / coordinator see the whole team
+  const officerName = session.profile?.full_name ?? "";
+  const firstName = officerName.split(" ")[0] || "there";
+  const { startDate, endDate, endTs } = rangeBounds(range);
+  const nowIso = new Date().toISOString();
 
-  const { data: statsRaw } = await supabase.rpc("dashboard_stats");
-  const stats = (statsRaw ?? {}) as DashboardStats;
+  /* ---------------- KPI queries (real Supabase data) ---------------- */
+  // FOLLOW-UPS DUE: leads with a follow-up due on or before the end of the
+  // selected range, excluding admitted / lost leads.
+  let followupsQ = supabase
+    .from("leads")
+    .select("id", { count: "exact", head: true })
+    .not("next_followup_at", "is", null)
+    .lte("next_followup_at", endTs)
+    .not("stage", "in", '("admitted","rejected_lost")');
+  if (!teamScope) followupsQ = followupsQ.eq("owner_id", session.authId);
+  const { count: followupsDue } = await followupsQ;
 
-  // On leave today
-  const { data: onLeave } = await supabase
-    .from("leaves")
-    .select("user_name, leave_type")
-    .eq("status", "approved")
-    .lte("start_date", today)
-    .gte("end_date", today)
+  // ADMISSIONS: admissions rows in the selected range. admissions.followup_by
+  // stores the officer's full name (not an id) — see desk_stats in schema.sql.
+  let admissionsQ = supabase
+    .from("admissions")
+    .select("id", { count: "exact", head: true })
+    .gte("admitted_on", startDate)
+    .lte("admitted_on", endDate);
+  if (!teamScope) admissionsQ = admissionsQ.eq("followup_by", officerName);
+  const { count: admissionsCount } = await admissionsQ;
+  const admissions = admissionsCount ?? 0;
+
+  // CONTACTED: distinct leads with a call logged in the selected range.
+  let callsQ = supabase
+    .from("lead_notes")
+    .select("lead_id")
+    .eq("kind", "call")
+    .gte("created_at", `${startDate}T00:00:00`)
+    .lte("created_at", endTs);
+  if (!teamScope) callsQ = callsQ.eq("author_id", session.authId);
+  const { data: callNotes } = await callsQ;
+  const contacted = new Set((callNotes ?? []).map((n) => n.lead_id)).size;
+
+  const conversion = contacted > 0 ? Math.round((admissions / contacted) * 100) : 0;
+  const incentive = admissions * INCENTIVE_PER_ADMISSION;
+
+  /* ---------------- Worklists ---------------- */
+  // My Visit Worklist: upcoming / due visits (overdue ones included).
+  let visitsQ = supabase
+    .from("visits")
+    .select("id, lead_id, lead_name, campus, scheduled_for, status")
+    .in("status", ["upcoming", "due"])
+    .order("scheduled_for")
     .limit(10);
+  if (!teamScope) visitsQ = visitsQ.eq("assigned_officer_id", session.authId);
+  const { data: visits } = await visitsQ;
 
-  // Birthdays this month (profiles with dob)
-  const { data: birthdayProfiles } = await supabase
-    .from("profiles")
-    .select("full_name, dob")
-    .not("dob", "is", null);
+  // My Calls: owned leads that need a call — follow-up passed, or none set.
+  let callsListQ = supabase
+    .from("leads")
+    .select("id, name, mobile, program, stage, next_followup_at")
+    .not("stage", "in", '("admitted","rejected_lost")')
+    .or(`next_followup_at.is.null,next_followup_at.lte.${nowIso}`)
+    .order("next_followup_at", { ascending: true, nullsFirst: false })
+    .limit(10);
+  if (!teamScope) callsListQ = callsListQ.eq("owner_id", session.authId);
+  const { data: callLeads } = await callsListQ;
 
-  const birthdays = (birthdayProfiles ?? []).filter((p) => {
-    const d = new Date(p.dob as string);
-    return String(d.getMonth() + 1).padStart(2, "0") === month.slice(5, 7);
-  });
-
-  // My shift today + this week
-  const { data: myShifts } = await supabase
-    .from("shifts")
-    .select("*")
-    .eq("user_id", session.authId)
-    .gte("shift_date", today)
-    .order("shift_date")
-    .limit(7);
-
-  // Latest notices
-  const { data: notices } = await supabase
-    .from("notices")
-    .select("*")
-    .order("published_at", { ascending: false })
-    .limit(5);
-
-  // Upcoming holidays
-  const { data: holidays } = await supabase
-    .from("holidays")
-    .select("*")
-    .gte("holiday_date", today)
-    .order("holiday_date")
-    .limit(4);
-
-  // Overdue follow-ups (top 5)
-  const { data: overdue } = await supabase
+  // Follow-up queue: due follow-ups, soonest first, capped at 20.
+  let queueQ = supabase
     .from("leads")
     .select("id, name, mobile, program, stage, next_followup_at")
     .not("next_followup_at", "is", null)
-    .lt("next_followup_at", today)
+    .lte("next_followup_at", nowIso)
     .not("stage", "in", '("admitted","rejected_lost")')
     .order("next_followup_at")
-    .limit(5);
+    .limit(20);
+  if (!teamScope) queueQ = queueQ.eq("owner_id", session.authId);
+  const { data: followupQueue } = await queueQ;
 
-  // Hot leads (top 5)
-  const { data: hot } = await supabase
-    .from("leads")
-    .select("id, name, mobile, program, stage, source")
-    .eq("temperature", "hot")
-    .not("stage", "in", '("admitted","rejected_lost")')
-    .order("updated_at", { ascending: false })
-    .limit(5);
+  // My Reports tab: admissions in range, grouped by program.
+  let reportRows: { program: string; count: number }[] = [];
+  if (tab === "reports") {
+    let admQ = supabase
+      .from("admissions")
+      .select("program")
+      .gte("admitted_on", startDate)
+      .lte("admitted_on", endDate)
+      .limit(500);
+    if (!teamScope) admQ = admQ.eq("followup_by", officerName);
+    const { data: admRows } = await admQ;
+    const byProgram = new Map<string, number>();
+    for (const row of admRows ?? []) {
+      const program = row.program || "Unknown";
+      byProgram.set(program, (byProgram.get(program) ?? 0) + 1);
+    }
+    reportRows = [...byProgram.entries()]
+      .map(([program, count]) => ({ program, count }))
+      .sort((a, b) => b.count - a.count);
+  }
 
-  // Today's visits
-  const { data: visitsToday } = await supabase
-    .from("visits")
-    .select("id, lead_name, campus, scheduled_for, status")
-    .gte("scheduled_for", today + "T00:00:00")
-    .lt("scheduled_for", today + "T23:59:59")
-    .order("scheduled_for")
-    .limit(5);
+  const rangeLabel =
+    range === "today" ? "Today" : range === "week" ? "This Week" : "This Month";
+  const pillHref = (r: RangeKey) => `/home?range=${r}&tab=${tab}`;
+  const tabHref = (t: "overview" | "reports") => `/home?range=${range}&tab=${t}`;
 
-  // Open tasks assigned to me
-  const { data: myTasks } = await supabase
-    .from("tasks")
-    .select("id, code, title, status, priority, due_date")
-    .eq("assigned_to", session.authId)
-    .neq("status", "completed")
-    .order("due_date")
-    .limit(5);
-
-  // Open tickets
-  const { data: tickets } = await supabase
-    .from("tickets")
-    .select("id, title, status, priority")
-    .in("status", ["open", "pending"])
-    .order("created_at", { ascending: false })
-    .limit(5);
+  const kpis = (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <KpiCard
+        label="Follow-ups Due"
+        value={String(followupsDue ?? 0)}
+        sub={`${rangeLabel} · due by ${formatDate(endDate)}`}
+        edge="amber"
+      />
+      <KpiCard
+        label="Admissions"
+        value={String(admissions)}
+        sub={rangeLabel}
+        edge="green"
+      />
+      <KpiCard
+        label="Conversion"
+        value={`${conversion}%`}
+        sub={`${admissions} of ${contacted} leads contacted · ${rangeLabel}`}
+        edge="blue"
+      />
+      <KpiCard
+        label="My Incentive (Estimated)"
+        value={formatTaka(incentive)}
+        sub={`Estimated at ${formatTaka(INCENTIVE_PER_ADMISSION)} per admission`}
+        edge="green"
+      />
+    </div>
+  );
 
   return (
     <div className="space-y-4">
       <PageTitle
-        title="ড্যাশবোর্ড"
-        subtitle={`${formatDateBn(new Date().toISOString().slice(0, 10))} — সোনারগাঁও ইউনিভার্সিটি`}
+        title={`Welcome back, ${firstName}`}
+        subtitle="Your own admission work at a glance."
+        action={
+          <div className="flex gap-1 bg-white border border-slate-200 rounded-full p-1 shrink-0">
+            {RANGES.map((r) => (
+              <Link
+                key={r.key}
+                href={pillHref(r.key)}
+                className={
+                  range === r.key
+                    ? "px-3 py-1.5 rounded-full text-sm font-semibold bg-blue-600 text-white"
+                    : "px-3 py-1.5 rounded-full text-sm font-semibold text-slate-600 hover:bg-slate-100"
+                }
+              >
+                {r.label}
+              </Link>
+            ))}
+          </div>
+        }
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard label="মোট লিড" value={String(stats.total_leads ?? 0)} sub={`এ মাসে +${stats.new_leads_month ?? 0}`} />
-        <StatCard label="ওভারডিউ ফলো-আপ" value={String(stats.overdue_followups ?? 0)} tone="red" sub="আজই কল করুন" />
-        <StatCard label="হট লিড" value={String(stats.hot_leads ?? 0)} tone="amber" />
-        <StatCard label="এ মাসের ভর্তি" value={String(stats.admissions_month ?? 0)} tone="green" sub={`লক্ষ্য ${64}`} />
-        <StatCard label="ভিজিট নির্ধারিত" value={String(stats.visits_scheduled ?? 0)} />
-        <StatCard label="সক্রিয় সিট বুকিং" value={String(stats.seat_bookings_active ?? 0)} />
-        <StatCard label="হারানো লিড" value={String(stats.lost_leads_total ?? 0)} tone="slate" />
-        <StatCard label="আজ ছুটিতে" value={String(onLeave?.length ?? 0)} sub={(onLeave ?? []).map((l) => l.user_name).join(", ") || "কেউ নেই"} tone="slate" />
+      {/* Tabs */}
+      <div className="flex gap-6 border-b border-slate-200">
+        <Link
+          href={tabHref("overview")}
+          className={
+            tab === "overview"
+              ? "pb-2 text-sm font-semibold text-blue-600 border-b-2 border-blue-600 -mb-px"
+              : "pb-2 text-sm font-semibold text-slate-500 hover:text-slate-700"
+          }
+        >
+          Overview
+        </Link>
+        <Link
+          href={tabHref("reports")}
+          className={
+            tab === "reports"
+              ? "pb-2 text-sm font-semibold text-blue-600 border-b-2 border-blue-600 -mb-px"
+              : "pb-2 text-sm font-semibold text-slate-500 hover:text-slate-700"
+          }
+        >
+          My Reports
+        </Link>
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-4">
-        {/* Shift schedule */}
-        <Card>
-          <h2 className="font-bold mb-2">🗓️ আমার শিফট (এই সপ্তাহ)</h2>
-          {(myShifts ?? []).length === 0 ? (
-            <EmptyState text="এই সপ্তাহের কোনো শিফট নির্ধারিত নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {(myShifts ?? []).map((s) => (
-                <li key={s.id} className="py-2 flex justify-between text-sm">
-                  <span>
-                    {formatDateBn(s.shift_date)}
-                    <span className="block text-slate-500">{s.shift_type}</span>
-                  </span>
-                  <span className="text-slate-600">
-                    {s.start_time ? `${s.start_time.slice(0, 5)} – ${s.end_time?.slice(0, 5) ?? ""}` : "—"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href="/hr/shifts" className="text-sm text-su-purple font-semibold">সব শিফট দেখুন →</Link>
-        </Card>
+      {tab === "reports" ? (
+        <div className="space-y-4">
+          {kpis}
+          <Card>
+            <h2 className="font-bold mb-1">Admissions by Program — {rangeLabel}</h2>
+            <p className="text-xs text-slate-500 mb-3">
+              {teamScope
+                ? "Whole team"
+                : "Your admissions"}{" "}
+              from {formatDate(startDate)} to {formatDate(endDate)}. Incentive is
+              estimated at {formatTaka(INCENTIVE_PER_ADMISSION)} per admission.
+            </p>
+            {reportRows.length === 0 ? (
+              <EmptyState text="No admissions yet in this period." />
+            ) : (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-slate-500 border-b">
+                    <th className="py-2 font-semibold">Program</th>
+                    <th className="py-2 font-semibold text-right">Admissions</th>
+                    <th className="py-2 font-semibold text-right">
+                      Estimated Incentive
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reportRows.map((row) => (
+                    <tr key={row.program} className="border-b last:border-0">
+                      <td className="py-2 font-semibold">{row.program}</td>
+                      <td className="py-2 text-right">{row.count}</td>
+                      <td className="py-2 text-right">
+                        {formatTaka(row.count * INCENTIVE_PER_ADMISSION)}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="font-bold">
+                    <td className="py-2">Total</td>
+                    <td className="py-2 text-right">{admissions}</td>
+                    <td className="py-2 text-right">{formatTaka(incentive)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            )}
+          </Card>
+        </div>
+      ) : (
+        <>
+          {kpis}
 
-        {/* Birthdays */}
-        <Card>
-          <h2 className="font-bold mb-2">🎂 এ মাসের জন্মদিন</h2>
-          {birthdays.length === 0 ? (
-            <EmptyState text="এ মাসে কারো জন্মদিন নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {birthdays.map((p) => (
-                <li key={p.full_name} className="py-2 text-sm flex justify-between">
-                  <span>{p.full_name}</span>
-                  <span className="text-slate-500">
-                    {new Date(p.dob as string).getDate()} তারিখ
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+          <div className="grid lg:grid-cols-2 gap-4">
+            {/* My Visit Worklist */}
+            <Card>
+              <h2 className="font-bold mb-2">My Visit Worklist</h2>
+              {(visits ?? []).length === 0 ? (
+                <EmptyState text="No upcoming visits." />
+              ) : (
+                <ul className="divide-y">
+                  {(visits as Visit[]).map((v) => {
+                    const overdue = new Date(v.scheduled_for).getTime() < Date.now();
+                    return (
+                      <li key={v.id}>
+                        <Link
+                          href="/visits"
+                          className="py-2.5 flex items-center justify-between gap-2"
+                        >
+                          <span className="min-w-0">
+                            <span className="font-semibold text-sm block truncate">
+                              {v.lead_name}
+                            </span>
+                            <span className="block text-xs text-slate-500">
+                              {capitalize(v.campus)} • {formatDateTime(v.scheduled_for)}
+                            </span>
+                          </span>
+                          {overdue && <Badge tone="red">OVERDUE</Badge>}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <Link href="/visits" className="text-sm text-su-purple font-semibold">
+                All visits →
+              </Link>
+            </Card>
 
-        {/* On leave today */}
-        <Card>
-          <h2 className="font-bold mb-2">🏖️ আজ ছুটিতে</h2>
-          {(onLeave ?? []).length === 0 ? (
-            <EmptyState text="আজ কেউ ছুটিতে নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {(onLeave ?? []).map((l, i) => (
-                <li key={i} className="py-2 text-sm flex justify-between">
-                  <span>{l.user_name}</span>
-                  <Badge tone="amber">{l.leave_type}</Badge>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href="/hr/leaves" className="text-sm text-su-purple font-semibold">ছুটির তালিকা →</Link>
-        </Card>
+            {/* My Calls */}
+            <Card>
+              <h2 className="font-bold mb-2">My Calls</h2>
+              {(callLeads ?? []).length === 0 ? (
+                <EmptyState text="No calls pending." />
+              ) : (
+                <ul className="divide-y">
+                  {(callLeads as Lead[]).map((l) => {
+                    const overdue =
+                      !!l.next_followup_at &&
+                      new Date(l.next_followup_at).getTime() < Date.now();
+                    return (
+                      <li key={l.id}>
+                        <Link
+                          href={`/leads/${l.id}`}
+                          className="py-2.5 flex items-center justify-between gap-2"
+                        >
+                          <span className="min-w-0">
+                            <span className="font-semibold text-sm block truncate">
+                              {l.name}
+                            </span>
+                            <span className="block text-xs text-slate-500">
+                              {l.mobile}
+                              {l.next_followup_at
+                                ? ` • Follow-up: ${formatDate(l.next_followup_at)}`
+                                : " • No follow-up set"}
+                            </span>
+                          </span>
+                          {overdue && <Badge tone="red">OVERDUE</Badge>}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <Link href="/leads" className="text-sm text-su-purple font-semibold">
+                All leads →
+              </Link>
+            </Card>
+          </div>
 
-        {/* Notices */}
-        <Card>
-          <h2 className="font-bold mb-2">📌 নোটিশ বোর্ড</h2>
-          {(notices ?? []).length === 0 ? (
-            <EmptyState text="কোনো নোটিশ নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {(notices ?? []).map((n) => (
-                <li key={n.id} className="py-2 text-sm">
-                  <Link href="/work/notices" className="font-semibold hover:text-su-purple">
-                    {n.is_urgent ? "🔴 " : ""}
-                    {n.title}
-                  </Link>
-                  <span className="block text-slate-500 text-xs">
-                    {n.category} • {formatDateTimeBn(n.published_at)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href="/work/notices" className="text-sm text-su-purple font-semibold">সব নোটিশ →</Link>
-        </Card>
-
-        {/* Overdue follow-ups */}
-        <Card>
-          <h2 className="font-bold mb-2">⏰ ওভারডিউ ফলো-আপ</h2>
-          {(overdue ?? []).length === 0 ? (
-            <EmptyState text="কোনো ওভারডিউ ফলো-আপ নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {(overdue ?? []).map((l) => (
-                <li key={l.id} className="py-2 text-sm">
-                  <Link href={`/leads/${l.id}`} className="font-semibold hover:text-su-purple">
-                    {l.name}
-                  </Link>
-                  <span className="block text-slate-500 text-xs">
-                    {l.program} • {STAGE_LABELS[l.stage as keyof typeof STAGE_LABELS] ?? l.stage} •{" "}
-                    {l.next_followup_at ? formatDateTimeBn(l.next_followup_at) : ""}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href="/desk" className="text-sm text-su-purple font-semibold">আমার ডেস্ক →</Link>
-        </Card>
-
-        {/* Hot leads */}
-        <Card>
-          <h2 className="font-bold mb-2">🔥 হট লিড</h2>
-          {(hot ?? []).length === 0 ? (
-            <EmptyState text="কোনো হট লিড নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {(hot ?? []).map((l) => (
-                <li key={l.id} className="py-2 text-sm">
-                  <Link href={`/leads/${l.id}`} className="font-semibold hover:text-su-purple">
-                    {l.name}
-                  </Link>
-                  <span className="block text-slate-500 text-xs">
-                    {l.program} • {SOURCE_LABELS[l.source as keyof typeof SOURCE_LABELS] ?? l.source}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href="/leads?temperature=hot" className="text-sm text-su-purple font-semibold">সব হট লিড →</Link>
-        </Card>
-
-        {/* Visits today */}
-        <Card>
-          <h2 className="font-bold mb-2">📍 আজকের ভিজিট</h2>
-          {(visitsToday ?? []).length === 0 ? (
-            <EmptyState text="আজ কোনো ভিজিট নির্ধারিত নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {(visitsToday ?? []).map((v) => (
-                <li key={v.id} className="py-2 text-sm flex justify-between">
-                  <span>
-                    {v.lead_name}
-                    <span className="block text-slate-500 text-xs">{v.campus}</span>
-                  </span>
-                  <Badge tone={v.status === "visited" ? "green" : "purple"}>{v.status}</Badge>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href="/visits" className="text-sm text-su-purple font-semibold">সব ভিজিট →</Link>
-        </Card>
-
-        {/* My open tasks */}
-        <Card>
-          <h2 className="font-bold mb-2">✔️ আমার খোলা টাস্ক</h2>
-          {(myTasks ?? []).length === 0 ? (
-            <EmptyState text="কোনো খোলা টাস্ক নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {(myTasks ?? []).map((t) => (
-                <li key={t.id} className="py-2 text-sm">
-                  <Link href="/work/tasks" className="font-semibold hover:text-su-purple">
-                    {t.title}
-                  </Link>
-                  <span className="block text-slate-500 text-xs">
-                    {t.code} • {t.priority} • {t.due_date ? formatDateBn(t.due_date) : "তারিখ নেই"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href="/work/tasks" className="text-sm text-su-purple font-semibold">সব টাস্ক →</Link>
-        </Card>
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-4">
-        {/* Holidays */}
-        <Card>
-          <h2 className="font-bold mb-2">🎉 আসন্ন ছুটির দিন</h2>
-          {(holidays ?? []).length === 0 ? (
-            <EmptyState text="কোনো আসন্ন ছুটির দিন নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {(holidays ?? []).map((h) => (
-                <li key={h.id} className="py-2 text-sm flex justify-between">
-                  <span>{h.name}</span>
-                  <span className="text-slate-500">{formatDateBn(h.holiday_date)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        {/* Open tickets */}
-        <Card>
-          <h2 className="font-bold mb-2">🎫 খোলা টিকিট</h2>
-          {(tickets ?? []).length === 0 ? (
-            <EmptyState text="কোনো খোলা টিকিট নেই।" />
-          ) : (
-            <ul className="divide-y">
-              {(tickets ?? []).map((t) => (
-                <li key={t.id} className="py-2 text-sm flex justify-between gap-2">
-                  <span>{t.title}</span>
-                  <Badge tone={t.priority === "high" ? "red" : "amber"}>{t.status}</Badge>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href="/work/tickets" className="text-sm text-su-purple font-semibold">সব টিকিট →</Link>
-        </Card>
-      </div>
-
+          {/* Follow-up queue */}
+          <Card>
+            <h2 className="font-bold mb-2">Follow-ups</h2>
+            {(followupQueue ?? []).length === 0 ? (
+              <EmptyState text="No follow-ups due." />
+            ) : (
+              <ul className="divide-y">
+                {(followupQueue as Lead[]).map((l) => {
+                  const overdue =
+                    !!l.next_followup_at &&
+                    new Date(l.next_followup_at).getTime() < Date.now();
+                  return (
+                    <li key={l.id}>
+                      <Link
+                        href={`/leads/${l.id}`}
+                        className="py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <span className="min-w-0">
+                          <span className="font-semibold text-sm block truncate">
+                            {l.name}
+                          </span>
+                          <span className="block text-xs text-slate-500">
+                            {l.program} • {l.mobile} •{" "}
+                            {l.next_followup_at
+                              ? formatDateTime(l.next_followup_at)
+                              : "—"}
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-2 shrink-0">
+                          <Badge tone="slate">
+                            {STAGE_LABELS_EN[l.stage] ?? l.stage}
+                          </Badge>
+                          <Badge tone={overdue ? "red" : "amber"}>
+                            {overdue ? "OVERDUE" : "Due"}
+                          </Badge>
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <Link href="/leads" className="text-sm text-su-purple font-semibold">
+              View all in Lead Contacts →
+            </Link>
+          </Card>
+        </>
+      )}
     </div>
   );
 }

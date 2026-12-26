@@ -1,7 +1,7 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
-import { formatDateTimeBn } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { NOTICE_CATEGORIES } from "@/lib/constants";
 import { createNotice } from "../actions";
 
@@ -30,16 +30,16 @@ export default async function NoticesPage({
 
   return (
     <div className="space-y-4">
-      <PageTitle title="নোটিশ বোর্ড" subtitle={`${notices?.length ?? 0}টি নোটিশ`} />
+      <PageTitle title="Notice Board" subtitle={`${notices?.length ?? 0} notices`} />
 
       <Card>
         <div className="flex flex-wrap gap-2">
-          <a href="/work/notices" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!category ? "bg-su-purple text-white" : "bg-slate-100"}`}>সব</a>
+          <a href="/work/notices" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!category ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}>All</a>
           {NOTICE_CATEGORIES.map((c) => (
             <a
               key={c}
               href={`/work/notices?category=${encodeURIComponent(c)}`}
-              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${category === c ? "bg-su-purple text-white" : "bg-slate-100"}`}
+              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${category === c ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}
             >
               {c}
             </a>
@@ -49,19 +49,19 @@ export default async function NoticesPage({
 
       {isCoordinator && (
         <Card>
-          <h2 className="font-bold mb-3">নতুন নোটিশ</h2>
+          <h2 className="font-bold mb-3">New Notice</h2>
           <form action={createNotice} className="space-y-3">
             <div>
-              <label className={labelCls} htmlFor="title">শিরোনাম *</label>
-              <input id="title" name="title" required placeholder="নোটিশের শিরোনাম" className={inputCls} />
+              <label className={labelCls} htmlFor="title">Title *</label>
+              <input id="title" name="title" required placeholder="Notice title" className={inputCls} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="body">বিবরণ</label>
-              <textarea id="body" name="body" rows={3} placeholder="নোটিশের বিবরণ…" className={inputCls} />
+              <label className={labelCls} htmlFor="body">Details</label>
+              <textarea id="body" name="body" rows={3} placeholder="Notice details…" className={inputCls} />
             </div>
             <div className="flex flex-wrap gap-3 items-end">
               <div>
-                <label className={labelCls} htmlFor="category">ক্যাটাগরি</label>
+                <label className={labelCls} htmlFor="category">Category</label>
                 <select id="category" name="category" className={inputCls}>
                   {NOTICE_CATEGORIES.map((c) => (
                     <option key={c} value={c}>{c}</option>
@@ -70,16 +70,16 @@ export default async function NoticesPage({
               </div>
               <label className="flex items-center gap-2 text-sm font-semibold pb-3">
                 <input type="checkbox" name="is_urgent" className="w-4 h-4" />
-                জরুরি নোটিশ
+                Urgent notice
               </label>
-              <button type="submit" className={btnPrimary}>প্রকাশ করুন</button>
+              <button type="submit" className={btnPrimary}>Publish</button>
             </div>
           </form>
         </Card>
       )}
 
       {(notices ?? []).length === 0 ? (
-        <Card><EmptyState text="কোনো নোটিশ নেই।" /></Card>
+        <Card><EmptyState text="No notices yet." /></Card>
       ) : (
         <div className="space-y-2">
           {(notices ?? []).map((n) => (
@@ -92,10 +92,10 @@ export default async function NoticesPage({
                   </p>
                   {n.body && <p className="text-sm text-slate-700 mt-0.5">{n.body}</p>}
                   <p className="text-xs text-slate-500 mt-1">
-                    {n.category} • {formatDateTimeBn(n.published_at)}
+                    {n.category} • {formatDateTime(n.published_at)}
                   </p>
                 </div>
-                {n.is_urgent && <Badge tone="red">জরুরি</Badge>}
+                {n.is_urgent && <Badge tone="red">Urgent</Badge>}
               </div>
             </Card>
           ))}

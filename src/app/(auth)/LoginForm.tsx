@@ -54,7 +54,7 @@ export default function LoginForm({ urlError }: { urlError?: string }) {
 
   return (
     <form action={formAction} className="space-y-4">
-      <h2 className="text-xl font-bold text-center">লগইন করুন</h2>
+      <h2 className="text-xl font-bold text-center">Log In</h2>
 
       {error && (
         <p className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl px-3 py-2.5">
@@ -64,14 +64,14 @@ export default function LoginForm({ urlError }: { urlError?: string }) {
 
       <div>
         <label className="block text-sm font-semibold mb-1" htmlFor="identifier">
-          ইমেইল বা মোবাইল নম্বর
+          Email or mobile number
         </label>
         <input
           id="identifier"
           name="identifier"
           value={identifier}
           onChange={(e) => setIdentifier(e.target.value)}
-          placeholder="ইমেইল বা 01XXXXXXXXX"
+          placeholder="Email or 01XXXXXXXXX"
           autoComplete="username"
           required
           className="w-full rounded-xl border border-slate-300 px-3 py-3"
@@ -80,7 +80,7 @@ export default function LoginForm({ urlError }: { urlError?: string }) {
 
       <div>
         <label className="block text-sm font-semibold mb-1" htmlFor="password">
-          পাসওয়ার্ড
+          Password
         </label>
         <div className="relative">
           <input
@@ -89,7 +89,7 @@ export default function LoginForm({ urlError }: { urlError?: string }) {
             type={showPw ? "text" : "password"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="পাসওয়ার্ড"
+            placeholder="Password"
             autoComplete="current-password"
             required
             className="w-full rounded-xl border border-slate-300 px-3 py-3 pr-12"
@@ -99,7 +99,7 @@ export default function LoginForm({ urlError }: { urlError?: string }) {
             onClick={() => setShowPw(!showPw)}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm"
           >
-            {showPw ? "লুকান" : "দেখুন"}
+            {showPw ? "Hide" : "Show"}
           </button>
         </div>
       </div>
@@ -112,9 +112,9 @@ export default function LoginForm({ urlError }: { urlError?: string }) {
           className="mt-0.5 w-4 h-4"
         />
         <span>
-          পাসওয়ার্ড মনে রাখুন (Remember password)
+          Remember password
           <span className="block text-xs text-red-600">
-            অন্যের ডিভাইসে এই টিক দেবেন না।
+            Do not tick this on someone else's device.
           </span>
         </span>
       </label>
@@ -122,21 +122,21 @@ export default function LoginForm({ urlError }: { urlError?: string }) {
       <button
         type="submit"
         disabled={pending}
-        className="w-full bg-su-purple text-white font-bold rounded-xl py-3.5 text-base disabled:opacity-60"
+        className="w-full bg-[#2563EB] text-white font-bold rounded-xl py-3.5 text-base disabled:opacity-60"
       >
-        {pending ? "লগইন হচ্ছে…" : "লগইন করুন"}
+        {pending ? "Logging in…" : "Log In"}
       </button>
 
       <p className="text-center text-sm">
-        <a href="/forgot-password" className="text-su-purple font-semibold underline">
-          পাসওয়ার্ড ভুলে গেছেন?
+        <a href="/forgot-password" className="text-[#2563EB] font-semibold underline">
+          Forgot password?
         </a>
       </p>
 
       <p className="text-center text-sm text-slate-600">
-        অ্যাকাউন্ট নেই?{" "}
-        <a href="/register" className="text-su-purple font-bold underline">
-          রেজিস্টার করুন
+        No account?{" "}
+        <a href="/register" className="text-[#2563EB] font-bold underline">
+          Register
         </a>
       </p>
     </form>

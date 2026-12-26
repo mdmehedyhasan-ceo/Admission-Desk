@@ -7,50 +7,130 @@ export const dynamic = "force-dynamic";
 
 const GROUPS: { heading: string; items: { href: string; label: string; icon: string; desc: string }[] }[] = [
   {
-    heading: "ভর্তি",
+    heading: "Admissions",
     items: [
-      { href: "/seats", label: "সিট বুকিং", icon: "💺", desc: "লক্ষ্য, জমা ও বাকি" },
-      { href: "/admissions", label: "ভর্তি হওয়া শিক্ষার্থী", icon: "🎓", desc: "Fresh / Referral তালিকা" },
-      { href: "/handovers", label: "হ্যান্ডওভার", icon: "🔄", desc: "কল করার তালিকা" },
-      { href: "/lost", label: "হারানো লিড", icon: "📉", desc: "হারানোর কারণসহ" },
-      { href: "/referrers", label: "রেফারার", icon: "🤝", desc: "রেফারার তালিকা" },
-      { href: "/performance", label: "পারফরম্যান্স", icon: "📊", desc: "পরিসংখ্যান ও লিডারবোর্ড" },
-      { href: "/import", label: "CSV ইমপোর্ট", icon: "📥", desc: "লিড CSV আপলোড" },
+      { href: "/seats", label: "Seat Booking", icon: "💺", desc: "Targets, submitted & remaining" },
+      { href: "/admissions", label: "Admitted Students", icon: "🎓", desc: "Fresh / Referral list" },
+      { href: "/handovers", label: "Handovers", icon: "🔄", desc: "Call list" },
+      { href: "/lost", label: "Lost Leads", icon: "📉", desc: "With lost reasons" },
+      { href: "/referrers", label: "Referrers", icon: "🤝", desc: "Referrer list" },
+      { href: "/performance", label: "Performance", icon: "📊", desc: "Stats & leaderboard" },
+      { href: "/import", label: "CSV Import", icon: "📥", desc: "Upload lead CSV" },
     ],
   },
   {
     heading: "HR",
     items: [
-      { href: "/hr/leaves", label: "ছুটি", icon: "🏖️", desc: "আবেদন ও অনুমোদন" },
-      { href: "/hr/shifts", label: "শিফট রোস্টার", icon: "🗓️", desc: "কার কোন শিফট" },
-      { href: "/hr/attendance", label: "উপস্থিতি", icon: "✅", desc: "মাসিক উপস্থিতি" },
-      { href: "/hr/holidays", label: "ছুটির দিন", icon: "🎉", desc: "সরকারি ও অফিস ছুটি" },
-      { href: "/hr/appreciations", label: "অভিনন্দন", icon: "🏆", desc: "প্রশংসা ও স্বীকৃতি" },
-      { href: "/hr/applications", label: "HR আবেদন", icon: "📝", desc: "Late waiver ইত্যাদি" },
+      { href: "/hr/employees", label: "Employees", icon: "👥", desc: "Staff list" },
+      { href: "/hr/leaves", label: "Leaves", icon: "🏖️", desc: "Applications & approvals" },
+      { href: "/hr/shifts", label: "Shift Roster", icon: "🗓️", desc: "Who is on which shift" },
+      { href: "/hr/attendance", label: "Attendance", icon: "✅", desc: "Monthly attendance" },
+      { href: "/hr/holidays", label: "Holidays", icon: "🎉", desc: "Public & office holidays" },
+      { href: "/hr/departments", label: "Departments", icon: "🏢", desc: "Department list" },
+      { href: "/hr/documents", label: "Employee Documents", icon: "📄", desc: "Staff documents" },
+      { href: "/hr/appreciations", label: "Appreciations", icon: "🏆", desc: "Praise & recognition" },
+      { href: "/hr/applications", label: "HR Applications", icon: "📝", desc: "Late waiver etc." },
     ],
   },
   {
-    heading: "কাজ",
+    heading: "Work",
     items: [
-      { href: "/work/projects", label: "প্রজেক্ট", icon: "📁", desc: "প্রজেক্ট তালিকা" },
-      { href: "/work/tasks", label: "টাস্ক", icon: "✔️", desc: "আমার টাস্ক" },
-      { href: "/work/timesheet", label: "টাইমশিট", icon: "⏱️", desc: "সময় লগ" },
-      { href: "/work/tickets", label: "টিকিট", icon: "🎫", desc: "সমস্যা ও অনুরোধ" },
-      { href: "/work/events", label: "ইভেন্ট", icon: "📅", desc: "ইভেন্ট তালিকা" },
-      { href: "/work/notices", label: "নোটিশ বোর্ড", icon: "📌", desc: "সব নোটিশ" },
-      { href: "/work/knowledge", label: "নলেজ বেস", icon: "📚", desc: "নীতিমালা ও SOP" },
+      { href: "/work/projects", label: "Projects", icon: "📁", desc: "Project list" },
+      { href: "/work/tasks", label: "Tasks", icon: "✔️", desc: "My tasks" },
+      { href: "/work/timesheet", label: "Timesheet", icon: "⏱️", desc: "Time log" },
+      { href: "/work/tickets", label: "Tickets", icon: "🎫", desc: "Issues & requests" },
+      { href: "/work/events", label: "Events", icon: "📅", desc: "Event calendar" },
+      { href: "/work/notices", label: "Notice Board", icon: "📌", desc: "All notices" },
+      { href: "/work/knowledge", label: "Knowledge Base", icon: "📚", desc: "Policies & SOPs" },
+      { href: "/work/logs", label: "Work Logs", icon: "📋", desc: "Work log list" },
+      { href: "/work/report", label: "Work Report", icon: "📊", desc: "Work summary" },
+      { href: "/work/comments", label: "Task Comments", icon: "💭", desc: "Comments on tasks" },
     ],
   },
   {
-    heading: "অন্যান্য",
+    heading: "Finance",
     items: [
-      { href: "/assets", label: "অ্যাসেট", icon: "💼", desc: "সিম, ফোন, ল্যাপটপ" },
-      { href: "/messages", label: "মেসেজ", icon: "💬", desc: "চ্যাট ও চ্যানেল" },
-      { href: "/policies", label: "পলিসি সেন্টার", icon: "📜", desc: "অফিস পলিসি" },
-      { href: "/recruit/jobs", label: "রিক্রুট — চাকরি", icon: "🧑‍💼", desc: "খোলা পদ" },
-      { href: "/recruit/meetings", label: "রিক্রুট — Zoom মিটিং", icon: "🎥", desc: "ইন্টারভিউ মিটিং" },
-      { href: "/reports", label: "রিপোর্ট", icon: "📈", desc: "টাস্ক, সময়, ছুটি, উপস্থিতি" },
-      { href: "/settings", label: "সেটিংস", icon: "⚙️", desc: "প্রোফাইল ও নিরাপত্তা" },
+      { href: "/finance/dashboard", label: "Finance Dashboard", icon: "💰", desc: "Finance overview" },
+      { href: "/finance/report", label: "Finance Report", icon: "📈", desc: "Finance summary" },
+      { href: "/finance/payments", label: "Payments", icon: "💳", desc: "Payment list" },
+      { href: "/finance/invoices", label: "Invoices", icon: "🧾", desc: "Invoice list" },
+      { href: "/finance/expenses", label: "Expenses", icon: "🧾", desc: "Expense list" },
+      { href: "/finance/payroll", label: "Payroll", icon: "💵", desc: "Payroll" },
+    ],
+  },
+  {
+    heading: "Leads",
+    items: [
+      { href: "/deals", label: "Deals", icon: "🤝", desc: "Deal pipeline" },
+      { href: "/deals/kanban", label: "Deals Kanban", icon: "🗂️", desc: "Kanban board" },
+      { href: "/leads/sources", label: "Lead Source", icon: "🔖", desc: "Lead sources" },
+      { href: "/leads/import", label: "Lead Import", icon: "📥", desc: "Import leads" },
+    ],
+  },
+  {
+    heading: "Biometric",
+    items: [
+      { href: "/biometric", label: "Biometric", icon: "🖐️", desc: "Biometric overview" },
+      { href: "/biometric/devices", label: "Biometric Devices", icon: "📟", desc: "Devices" },
+      { href: "/biometric/logs", label: "Attendance Logs", icon: "🕐", desc: "Punch logs" },
+      { href: "/biometric/mapping", label: "Employees Mapping", icon: "🔗", desc: "Map employees" },
+      { href: "/biometric/commands", label: "Commands", icon: "⌨️", desc: "Device commands" },
+    ],
+  },
+  {
+    heading: "Monitor Center",
+    items: [
+      { href: "/monitor", label: "Monitor Center", icon: "🖥️", desc: "Team health" },
+      { href: "/monitor/analytics", label: "Analytics", icon: "📊", desc: "Productivity analytics" },
+      { href: "/monitor/screenshots", label: "Screenshots", icon: "📸", desc: "Screen captures" },
+      { href: "/monitor/reports", label: "Monitor Reports", icon: "📑", desc: "Weekly reports" },
+    ],
+  },
+  {
+    heading: "Performance",
+    items: [
+      { href: "/performance/dashboard", label: "Performance Dashboard", icon: "🎯", desc: "Objectives overview" },
+      { href: "/performance/objectives", label: "Objectives", icon: "🎯", desc: "Team objectives" },
+      { href: "/performance/okr", label: "OKR Score", icon: "📏", desc: "OKR scoring" },
+      { href: "/performance/meetings", label: "1:1 Meetings", icon: "👥", desc: "One-to-one meetings" },
+    ],
+  },
+  {
+    heading: "Recruit",
+    items: [
+      { href: "/recruit/dashboard", label: "Recruit Dashboard", icon: "🧑‍💼", desc: "Hiring overview" },
+      { href: "/recruit/jobs", label: "Job Postings", icon: "📋", desc: "Open positions" },
+      { href: "/recruit/candidates", label: "Candidates", icon: "👤", desc: "Applicants" },
+      { href: "/recruit/meetings", label: "Meetings", icon: "🎥", desc: "Interview meetings" },
+    ],
+  },
+  {
+    heading: "Reports",
+    items: [
+      { href: "/reports/attendance", label: "Attendance Report", icon: "✅", desc: "Monthly attendance" },
+      { href: "/reports/leave", label: "Leave Report", icon: "🏖️", desc: "Leave summary" },
+      { href: "/reports/task", label: "Task Report", icon: "✔️", desc: "Task summary" },
+      { href: "/reports/weekly-timesheet", label: "Weekly Timesheet", icon: "⏱️", desc: "Weekly hours" },
+      { href: "/reports/hr", label: "HR Reports", icon: "👥", desc: "HR daily summary" },
+      { href: "/reports/expense", label: "Expense Report", icon: "🧾", desc: "Expense summary" },
+      { href: "/reports/timelog", label: "Time Log Report", icon: "⏱️", desc: "Time log summary" },
+      { href: "/reports/team", label: "Team Reports", icon: "👥", desc: "Team work reports" },
+    ],
+  },
+  {
+    heading: "Other",
+    items: [
+      { href: "/assets", label: "Assets", icon: "💼", desc: "SIMs, phones, laptops" },
+      { href: "/messages", label: "Messages", icon: "💬", desc: "Chat & channels" },
+      { href: "/policies", label: "Policies", icon: "📜", desc: "Office policies" },
+      { href: "/policy-center", label: "Policy Center", icon: "📜", desc: "Company & HR policy" },
+      { href: "/calendar", label: "My Calendar", icon: "📅", desc: "Month calendar" },
+      { href: "/qr", label: "QR Code Generator", icon: "🔳", desc: "Create QR codes" },
+      { href: "/zoom", label: "Zoom Meeting", icon: "🎥", desc: "Zoom meetings" },
+      { href: "/links", label: "External Links", icon: "🔗", desc: "Quick links" },
+      { href: "/proposals", label: "Proposals", icon: "📝", desc: "Lead proposals" },
+      { href: "/reports", label: "Reports", icon: "📈", desc: "All reports" },
+      { href: "/settings", label: "Settings", icon: "⚙️", desc: "Profile & security" },
     ],
   },
 ];
@@ -62,13 +142,13 @@ export default async function MorePage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="আরও" subtitle="সব মডিউল এক জায়গায়" />
+      <PageTitle title="More" subtitle="All modules in one place" />
 
       {isCoordinator && (
         <Link href="/panel">
-          <Card className="bg-su-purple text-white">
-            <p className="font-bold">🛡️ মাস্টার প্যানেল</p>
-            <p className="text-sm opacity-80">ব্যবহারকারী অনুমোদন ও রোল ব্যবস্থাপনা</p>
+          <Card className="bg-[#2563EB] text-white">
+            <p className="font-bold">🛡️ Master Panel</p>
+            <p className="text-sm opacity-80">User approval & role management</p>
           </Card>
         </Link>
       )}
@@ -95,7 +175,7 @@ export default async function MorePage() {
       <Card>
         <form action={logout}>
           <button type="submit" className="w-full bg-red-50 text-red-700 font-bold rounded-xl py-3">
-            লগআউট
+            Log Out
           </button>
         </form>
       </Card>

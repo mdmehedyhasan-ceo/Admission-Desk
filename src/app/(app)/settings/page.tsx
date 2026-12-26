@@ -1,72 +1,145 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
-import { PageTitle, Card, Badge, btnPrimary } from "@/components/ui";
-import { ROLE_LABELS } from "@/lib/constants";
-import { toggleTwoFactor } from "./actions";
+import { requireUser, canWrite } from "@/lib/auth";
+import { PageTitle, Card, EmptyState } from "@/components/ui";
+import { SOURCES } from "@/lib/constants";
+import { btnBlue, btnGhostSmall } from "../support-desk/en-format";
 
 export const dynamic = "force-dynamic";
 
-export default async function SettingsPage() {
+const TABS = [
+  { value: "lead-source", label: "Lead Source" },
+  { value: "round-robin", label: "Round Robin" },
+  { value: "admission-policies", label: "Admission Policies" },
+  { value: "incentive-periods", label: "Incentive Periods" },
+  { value: "career-university", label: "Career & University" },
+  { value: "campus-office-program", label: "Campus, Office & Program" },
+  { value: "officer-profile", label: "Officer Profile" },
+] as const;
+
+// Lead sources as shown in the reference system.
+const LEAD_SOURCES = ["Web", "Phone", "Email", "Referral", "Walk-in", "Facebook", "WhatsApp"];
+
+// Source mapping (Lead Source → Source Category). The SOURCES constant in
+// this app only stores five values (web, facebook, referral, walk_in,
+// phone); Email and WhatsApp have no stored value, so they map to
+// themselves here as display categories.
+const SOURCE_MAPPING: { source: string; category: string }[] = [
+  ...SOURCES.map((s) => ({ source: s.label, category: s.label })),
+  { source: "Email", category: "Email" },
+  { source: "WhatsApp", category: "WhatsApp" },
+];
+
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
   const session = await requireUser();
-  const p = session.profile!;
+  const params = await searchParams;
+  const tab = (params.tab ?? "lead-source") as (typeof TABS)[number]["value"];
+  const showAdd = params.add === "1";
+  const writable = canWrite(session);
 
   return (
     <div className="space-y-4">
-      <PageTitle title="সেটিংস" subtitle="প্রোফাইল ও নিরাপত্তা" />
+      <PageTitle title="Lead Setting" subtitle="Admission lead settings." />
 
       <Card>
-        <h2 className="font-bold mb-2">প্রোফাইল সেটিংস</h2>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-          <div><dt className="text-slate-500">নাম</dt><dd className="font-semibold">{p.full_name}</dd></div>
-          <div><dt className="text-slate-500">মোবাইল</dt><dd className="font-semibold">{p.mobile}</dd></div>
-          <div><dt className="text-slate-500">ইমেইল</dt><dd className="font-semibold">{p.email}</dd></div>
-          <div><dt className="text-slate-500">রোল</dt><dd><Badge tone="purple">{ROLE_LABELS[p.role] ?? p.role}</Badge></dd></div>
-          <div><dt className="text-slate-500">পদবি</dt><dd className="font-semibold">{p.designation}</dd></div>
-          <div><dt className="text-slate-500">বিভাগ</dt><dd className="font-semibold">{p.department}</dd></div>
-        </dl>
-        <Link href="/profile" className={`${btnPrimary} mt-4`}>প্রোফাইল সম্পাদনা করুন</Link>
-      </Card>
-
-      <Card>
-        <h2 className="font-bold mb-2">নিরাপত্তা সেটিংস</h2>
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="font-semibold text-sm">টু-ফ্যাক্টর অথেনটিকেশন (2FA)</p>
-            <p className="text-xs text-slate-500 mt-0.5">
-              v1-এ 2FA টগলটি শুধু দেখানোর জন্য — এটি চালু করলেও লগইনে এখনো দ্বিতীয় ধাপ
-              চাওয়া হবে না। আসল 2FA (TOTP) পরের সংস্করণে যোগ হবে।
-            </p>
-          </div>
-          <Badge tone={p.two_factor_enabled ? "green" : "slate"}>
-            {p.two_factor_enabled ? "চালু" : "বন্ধ"}
-          </Badge>
+        <div className="flex flex-wrap gap-2">
+          {TABS.map((t) => (
+            <Link
+              key={t.value}
+              href={`/settings?tab=${t.value}`}
+              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${tab === t.value ? "bg-blue-600 text-white" : "bg-slate-100"}`}
+            >
+              {t.label}
+            </Link>
+          ))}
         </div>
-        <form action={toggleTwoFactor} className="mt-3">
-          <input type="hidden" name="enable" value={p.two_factor_enabled ? "0" : "1"} />
-          <button type="submit" className={btnPrimary}>
-            {p.two_factor_enabled ? "2FA বন্ধ করুন" : "2FA চালু করুন"}
-          </button>
-        </form>
       </Card>
 
-      <Card>
-        <h2 className="font-bold mb-2">পাসওয়ার্ড</h2>
-        <p className="text-sm text-slate-600">
-          পাসওয়ার্ড ভুলে গেলে{" "}
-          <Link href="/forgot-password" className="text-su-purple font-bold underline">
-            এখানে রিসেট করুন
-          </Link>
-          {" "}— ইমেইলে পাঠানো লিংক দিয়ে নতুন পাসওয়ার্ড দিন। অথবা Coordinator-এর সাথে যোগাযোগ করুন।
-        </p>
-      </Card>
+      {tab !== "lead-source" ? (
+        <Card>
+          <EmptyState text={`${TABS.find((t) => t.value === tab)?.label ?? "This section"} is not set up yet.`} />
+          <p className="text-center text-xs text-slate-500 pb-4">
+            No settings are stored for this section yet — there is no table for it in the database.
+          </p>
+        </Card>
+      ) : (
+        <>
+          {showAdd && writable && (
+            <Card>
+              <h2 className="font-bold mb-2">Add Lead Source</h2>
+              <p className="text-sm text-slate-600">
+                Lead sources cannot be added yet. Sources are fixed in the system — there is no lead-source table in the
+                database, so a new source has nowhere to be stored. The seven sources below are the full list.
+              </p>
+              <Link href="/settings?tab=lead-source" className="inline-block mt-3 text-sm font-semibold text-blue-600">Close</Link>
+            </Card>
+          )}
 
-      <Card>
-        <h2 className="font-bold mb-2">অ্যাপ সম্পর্কে</h2>
-        <p className="text-sm text-slate-600">
-          Admission Desk v1 — Sonargaon University ভর্তি অফিসের CRM। Next.js + Supabase।
-          ডেমো ডেটা মুছে ফেলতে Supabase-এ <code className="bg-slate-100 rounded px-1">is_demo = true</code> সারিগুলো মুছুন।
-        </p>
-      </Card>
+          <Card>
+            <div className="flex items-start justify-between gap-2 mb-3">
+              <h2 className="font-bold">Lead Sources</h2>
+              {writable && (
+                <Link href="/settings?tab=lead-source&add=1" className={btnBlue}>Add Lead Source</Link>
+              )}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-slate-500 border-b">
+                    <th className="py-2 pr-2 font-semibold">Source</th>
+                    <th className="py-2 font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {LEAD_SOURCES.map((s) => (
+                    <tr key={s} className="border-b last:border-0">
+                      <td className="py-2.5 pr-2 font-semibold">{s}</td>
+                      <td className="py-2.5">
+                        <span className="flex gap-2">
+                          <button type="button" disabled title="Lead sources are fixed in the system" className={`${btnGhostSmall} opacity-50 cursor-not-allowed`}>Edit</button>
+                          <button type="button" disabled title="Lead sources are fixed in the system" className={`${btnGhostSmall} opacity-50 cursor-not-allowed`}>Delete</button>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-xs text-slate-500 mt-3">
+              Lead sources are fixed in the system — there is no lead-source table, so Edit and Delete are unavailable.
+            </p>
+          </Card>
+
+          <Card>
+            <h2 className="font-bold mb-3">Source Mapping (Lead Source → Source Category)</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-slate-500 border-b">
+                    <th className="py-2 pr-2 font-semibold">Lead Source</th>
+                    <th className="py-2 font-semibold">Source Category</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {SOURCE_MAPPING.map((m) => (
+                    <tr key={m.source} className="border-b last:border-0">
+                      <td className="py-2.5 pr-2">{m.source}</td>
+                      <td className="py-2.5">{m.category}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-xs text-slate-500 mt-3">
+              Email and WhatsApp have no stored source value in the leads table (it only allows web, facebook, referral,
+              walk-in and phone), so they map to themselves here as display categories only.
+            </p>
+          </Card>
+        </>
+      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth";
 import { PageTitle, Card, BackLink } from "@/components/ui";
-import { formatDateTimeBn } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -24,10 +24,10 @@ export default async function KbArticlePage({
 
   return (
     <div className="space-y-4">
-      <BackLink href="/work/knowledge" label="নলেজ বেস" />
+      <BackLink href="/work/knowledge" label="Knowledge Base" />
       <PageTitle
         title={article.title}
-        subtitle={`${article.category_name} • ${formatDateTimeBn(article.created_at)}`}
+        subtitle={`${article.category_name} • ${formatDateTime(article.created_at)}`}
       />
       <Card>
         <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{article.body}</p>

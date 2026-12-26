@@ -18,19 +18,19 @@ export async function importLeads(
 ): Promise<ImportResult> {
   // CSV import is for Super Admin / Coordinator only.
   const session = await requireRole(["super_admin", "coordinator"]);
-  if (!canWrite(session)) return { ok: false, error: "Viewer ইমপোর্ট করতে পারেন না।" };
+  if (!canWrite(session)) return { ok: false, error: "Viewers cannot import." };
 
   let rows: { name: string; mobile: string; program: string; stage: string; source: string }[];
   try {
     rows = JSON.parse(String(formData.get("rows") ?? "[]"));
   } catch {
-    return { ok: false, error: "CSV ডেটা পড়া যায়নি।" };
+    return { ok: false, error: "Could not read the CSV data." };
   }
   if (!Array.isArray(rows) || rows.length === 0) {
-    return { ok: false, error: "ইমপোর্ট করার মতো কোনো সারি নেই।" };
+    return { ok: false, error: "There are no rows to import." };
   }
   if (rows.length > 2000) {
-    return { ok: false, error: "একবারে সর্বোচ্চ ২,০০০ সারি ইমপোর্ট করা যায়।" };
+    return { ok: false, error: "You can import up to 2,000 rows at a time." };
   }
 
   const supabase = await createServerSupabase();
@@ -77,7 +77,7 @@ export async function importLeads(
 
   if (toInsert.length > 0) {
     const { error } = await supabase.from("leads").insert(toInsert);
-    if (error) return { ok: false, error: "ইমপোর্ট হয়নি: " + error.message };
+    if (error) return { ok: false, error: "Import failed: " + error.message };
   }
 
   revalidatePath("/leads");

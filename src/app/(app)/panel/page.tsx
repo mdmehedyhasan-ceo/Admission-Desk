@@ -20,12 +20,12 @@ export default async function PanelPage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="মাস্টার প্যানেল" subtitle="ব্যবহারকারী অনুমোদন ও রোল ব্যবস্থাপনা" />
+      <PageTitle title="Master Panel" subtitle="User approval & role management" />
 
       <Card>
-        <h2 className="font-bold mb-2">⏳ অনুমোদনের অপেক্ষায় ({pending.length})</h2>
+        <h2 className="font-bold mb-2">⏳ Awaiting approval ({pending.length})</h2>
         {pending.length === 0 ? (
-          <EmptyState text="কেউ অনুমোদনের অপেক্ষায় নেই।" />
+          <EmptyState text="Nobody is awaiting approval." />
         ) : (
           <ul className="divide-y">
             {pending.map((u) => (
@@ -36,7 +36,7 @@ export default async function PanelPage() {
                 </div>
                 <form action={approveUser}>
                   <input type="hidden" name="id" value={u.id} />
-                  <button type="submit" className={btnPrimary}>অনুমোদন দিন</button>
+                  <button type="submit" className={btnPrimary}>Approve</button>
                 </form>
               </li>
             ))}
@@ -45,9 +45,9 @@ export default async function PanelPage() {
       </Card>
 
       <Card>
-        <h2 className="font-bold mb-2">সব ব্যবহারকারী ({users?.length ?? 0})</h2>
+        <h2 className="font-bold mb-2">All users ({users?.length ?? 0})</h2>
         {(users ?? []).length === 0 ? (
-          <EmptyState text="কোনো ব্যবহারকারী নেই।" />
+          <EmptyState text="No users." />
         ) : (
           <ul className="divide-y">
             {(users ?? []).map((u) => (
@@ -56,7 +56,7 @@ export default async function PanelPage() {
                   <div className="min-w-0">
                     <p className="font-semibold">
                       {u.full_name}
-                      {!u.approved && <Badge tone="amber">অনুমোদন বাকি</Badge>}
+                      {!u.approved && <Badge tone="amber">Approval pending</Badge>}
                     </p>
                     <p className="text-xs text-slate-500">
                       {u.email} • {u.mobile} • {u.designation}
@@ -75,7 +75,7 @@ export default async function PanelPage() {
                       <option value="viewer">Viewer</option>
                     </select>
                     <button type="submit" className="bg-white border border-slate-300 font-semibold rounded-xl px-3 py-2 text-sm">
-                      রোল পরিবর্তন
+                      Change role
                     </button>
                   </form>
                 )}

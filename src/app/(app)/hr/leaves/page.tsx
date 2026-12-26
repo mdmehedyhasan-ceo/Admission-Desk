@@ -2,7 +2,7 @@ import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
-import { formatDateBn } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { LEAVE_TYPES, LEAVE_TYPE_LABELS, LEAVE_STATUS_LABELS } from "@/lib/constants";
 import { applyLeave, decideLeave } from "../actions";
 
@@ -32,16 +32,16 @@ export default async function LeavesPage({
 
   return (
     <div className="space-y-4">
-      <PageTitle title="ছুটি" subtitle={`${leaves?.length ?? 0}টি আবেদন`} />
+      <PageTitle title="Leave" subtitle={`${leaves?.length ?? 0} applications`} />
 
       <Card>
         <div className="flex flex-wrap gap-2">
-          <Link href="/hr/leaves" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!status ? "bg-su-purple text-white" : "bg-slate-100"}`}>সব</Link>
+          <Link href="/hr/leaves" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!status ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}>All</Link>
           {["pending", "approved", "rejected"].map((s) => (
             <Link
               key={s}
               href={`/hr/leaves?status=${s}`}
-              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${status === s ? "bg-su-purple text-white" : "bg-slate-100"}`}
+              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${status === s ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}
             >
               {LEAVE_STATUS_LABELS[s]}
             </Link>
@@ -51,10 +51,10 @@ export default async function LeavesPage({
 
       {writable && (
         <Card>
-          <h2 className="font-bold mb-3">ছুটির আবেদন করুন</h2>
+          <h2 className="font-bold mb-3">Apply for Leave</h2>
           <form action={applyLeave} className="flex flex-wrap gap-2 items-end">
             <div>
-              <label className={labelCls} htmlFor="leave_type">ধরন</label>
+              <label className={labelCls} htmlFor="leave_type">Type</label>
               <select id="leave_type" name="leave_type" className={inputCls}>
                 {LEAVE_TYPES.map((t) => (
                   <option key={t.value} value={t.value}>{t.label}</option>
@@ -62,24 +62,24 @@ export default async function LeavesPage({
               </select>
             </div>
             <div>
-              <label className={labelCls} htmlFor="start_date">শুরু *</label>
+              <label className={labelCls} htmlFor="start_date">Start *</label>
               <input id="start_date" name="start_date" type="date" required className={inputCls} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="end_date">শেষ</label>
+              <label className={labelCls} htmlFor="end_date">End</label>
               <input id="end_date" name="end_date" type="date" className={inputCls} />
             </div>
             <div className="flex-1 min-w-48">
-              <label className={labelCls} htmlFor="reason">কারণ *</label>
-              <input id="reason" name="reason" required placeholder="ছুটির কারণ" className={inputCls} />
+              <label className={labelCls} htmlFor="reason">Reason *</label>
+              <input id="reason" name="reason" required placeholder="Reason for leave" className={inputCls} />
             </div>
-            <button type="submit" className={btnPrimary}>আবেদন করুন</button>
+            <button type="submit" className={btnPrimary}>Apply</button>
           </form>
         </Card>
       )}
 
       {(leaves ?? []).length === 0 ? (
-        <Card><EmptyState text="কোনো ছুটির আবেদন নেই।" /></Card>
+        <Card><EmptyState text="No leave applications yet." /></Card>
       ) : (
         <div className="space-y-2">
           {(leaves ?? []).map((l) => (
@@ -88,11 +88,11 @@ export default async function LeavesPage({
                 <div className="min-w-0">
                   <p className="font-bold">{l.user_name}</p>
                   <p className="text-sm text-slate-600">
-                    {LEAVE_TYPE_LABELS[l.leave_type] ?? l.leave_type} • {formatDateBn(l.start_date)} → {formatDateBn(l.end_date)} • {l.days} দিন
+                    {LEAVE_TYPE_LABELS[l.leave_type] ?? l.leave_type} • {formatDate(l.start_date)} → {formatDate(l.end_date)} • {l.days} {l.days === 1 ? "day" : "days"}
                     {l.is_preapproved ? " • Pre-approved" : ""}
                   </p>
                   <p className="text-sm text-slate-700">{l.reason}</p>
-                  {l.decided_by && <p className="text-xs text-slate-500">সিদ্ধান্ত: {l.decided_by}</p>}
+                  {l.decided_by && <p className="text-xs text-slate-500">Decided by: {l.decided_by}</p>}
                 </div>
                 <Badge tone={l.status === "approved" ? "green" : l.status === "rejected" ? "red" : "amber"}>
                   {LEAVE_STATUS_LABELS[l.status]}
@@ -101,8 +101,8 @@ export default async function LeavesPage({
               {isCoordinator && l.status === "pending" && (
                 <form action={decideLeave} className="flex gap-2 mt-3">
                   <input type="hidden" name="id" value={l.id} />
-                  <button type="submit" name="status" value="approved" className="bg-green-600 text-white text-sm font-bold rounded-xl px-3 py-2">অনুমোদন</button>
-                  <button type="submit" name="status" value="rejected" className="bg-white border border-red-300 text-red-700 text-sm font-semibold rounded-xl px-3 py-2">বাতিল</button>
+                  <button type="submit" name="status" value="approved" className="bg-green-600 text-white text-sm font-bold rounded-xl px-3 py-2">Approve</button>
+                  <button type="submit" name="status" value="rejected" className="bg-white border border-red-300 text-red-700 text-sm font-semibold rounded-xl px-3 py-2">Reject</button>
                 </form>
               )}
             </Card>

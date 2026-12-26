@@ -2,7 +2,7 @@ import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth";
 import { PageTitle, Card, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
-import { formatDateTimeBn } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { KB_CATEGORIES } from "@/lib/constants";
 import { createKbArticle } from "../actions";
 
@@ -38,13 +38,13 @@ export default async function KnowledgePage({
 
   return (
     <div className="space-y-4">
-      <PageTitle title="নলেজ বেস" subtitle={`${articles?.length ?? 0}টি নিবন্ধ`} />
+      <PageTitle title="Knowledge Base" subtitle={`${articles?.length ?? 0} articles`} />
 
       <Card>
         <form method="get" className="flex flex-wrap gap-2">
-          <input name="q" defaultValue={q} placeholder="নিবন্ধ খুঁজুন…" className="flex-1 min-w-40 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <input name="q" defaultValue={q} placeholder="Search articles…" className="flex-1 min-w-40 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
           <select name="category" defaultValue={category} className="rounded-xl border border-slate-300 px-2 py-2 bg-white text-sm">
-            <option value="">সব ক্যাটাগরি</option>
+            <option value="">All Categories</option>
             {KB_CATEGORIES.map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
@@ -54,19 +54,19 @@ export default async function KnowledgePage({
                 <option key={c.id} value={c.name}>{c.name}</option>
               ))}
           </select>
-          <button type="submit" className="bg-su-purple text-white font-bold rounded-xl px-4 py-2 text-sm">খুঁজুন</button>
+          <button type="submit" className="bg-[#2563EB] text-white font-bold rounded-xl px-4 py-2 text-sm">Search</button>
         </form>
       </Card>
 
       <Card>
-        <h2 className="font-bold mb-2">ক্যাটাগরি</h2>
+        <h2 className="font-bold mb-2">Categories</h2>
         <div className="flex flex-wrap gap-2">
-          <Link href="/work/knowledge" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!category ? "bg-su-purple text-white" : "bg-slate-100"}`}>সব</Link>
+          <Link href="/work/knowledge" className={`text-sm font-semibold rounded-full px-3 py-1.5 ${!category ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}>All</Link>
           {(categories ?? []).map((c) => (
             <Link
               key={c.id}
               href={`/work/knowledge?category=${encodeURIComponent(c.name)}`}
-              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${category === c.name ? "bg-su-purple text-white" : "bg-slate-100"}`}
+              className={`text-sm font-semibold rounded-full px-3 py-1.5 ${category === c.name ? "bg-[#2563EB] text-white" : "bg-slate-100"}`}
             >
               {c.name}
             </Link>
@@ -76,38 +76,38 @@ export default async function KnowledgePage({
 
       {isCoordinator && (
         <Card>
-          <h2 className="font-bold mb-3">নতুন নিবন্ধ</h2>
+          <h2 className="font-bold mb-3">New Article</h2>
           <form action={createKbArticle} className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className={labelCls} htmlFor="category_id">ক্যাটাগরি (থাকলে)</label>
+                <label className={labelCls} htmlFor="category_id">Category (if any)</label>
                 <select id="category_id" name="category_id" className={inputCls} defaultValue="">
-                  <option value="">— নতুন ক্যাটাগরি —</option>
+                  <option value="">— New category —</option>
                   {(categories ?? []).map((c) => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className={labelCls} htmlFor="category_name">নতুন ক্যাটাগরির নাম</label>
-                <input id="category_name" name="category_name" placeholder="যেমন: SOP" className={inputCls} />
+                <label className={labelCls} htmlFor="category_name">New category name</label>
+                <input id="category_name" name="category_name" placeholder="e.g. SOP" className={inputCls} />
               </div>
             </div>
             <div>
-              <label className={labelCls} htmlFor="title">শিরোনাম *</label>
-              <input id="title" name="title" required placeholder="নিবন্ধের শিরোনাম" className={inputCls} />
+              <label className={labelCls} htmlFor="title">Title *</label>
+              <input id="title" name="title" required placeholder="Article title" className={inputCls} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="body">বিষয়বস্তু *</label>
-              <textarea id="body" name="body" required rows={6} placeholder="নিবন্ধের বিষয়বস্তু লিখুন…" className={inputCls} />
+              <label className={labelCls} htmlFor="body">Content *</label>
+              <textarea id="body" name="body" required rows={6} placeholder="Write the article content…" className={inputCls} />
             </div>
-            <button type="submit" className={btnPrimary}>নিবন্ধ যোগ করুন</button>
+            <button type="submit" className={btnPrimary}>Add Article</button>
           </form>
         </Card>
       )}
 
       {(articles ?? []).length === 0 ? (
-        <Card><EmptyState text="কোনো নিবন্ধ পাওয়া যায়নি।" /></Card>
+        <Card><EmptyState text="No articles found." /></Card>
       ) : (
         <div className="space-y-2">
           {(articles ?? []).map((a) => (
@@ -115,7 +115,7 @@ export default async function KnowledgePage({
               <Card className="hover:shadow-md transition-shadow">
                 <p className="font-bold">{a.title}</p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {a.category_name} • {formatDateTimeBn(a.created_at)}
+                  {a.category_name} • {formatDateTime(a.created_at)}
                 </p>
                 <p className="text-sm text-slate-600 mt-1 line-clamp-2">{a.body}</p>
               </Card>

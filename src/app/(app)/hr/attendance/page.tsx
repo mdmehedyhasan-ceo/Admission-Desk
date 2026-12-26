@@ -1,7 +1,7 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls, btnPrimary } from "@/components/ui";
-import { formatDateBn } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { ATTENDANCE_LABELS } from "@/lib/constants";
 import { addAttendance } from "../actions";
 
@@ -39,24 +39,30 @@ export default async function AttendancePage({
     counts[r.status] = (counts[r.status] ?? 0) + 1;
   });
 
+  const monthLabel = new Date(
+    Number(month.slice(0, 4)),
+    Number(month.slice(5, 7)) - 1,
+    1
+  ).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+
   return (
     <div className="space-y-4">
-      <PageTitle title="উপস্থিতি" subtitle={`${month} — মোট ${rows?.length ?? 0}টি রেকর্ড`} />
+      <PageTitle title="Attendance" subtitle={`${monthLabel} — Total ${rows?.length ?? 0} records`} />
 
       <Card>
         <form method="get" className="flex flex-wrap gap-2 items-end">
           <div>
-            <label className={labelCls} htmlFor="month">মাস</label>
+            <label className={labelCls} htmlFor="month">Month</label>
             <input id="month" name="month" type="month" defaultValue={month} className={inputCls} />
           </div>
-          <button type="submit" className={btnPrimary}>দেখুন</button>
+          <button type="submit" className={btnPrimary}>View</button>
         </form>
       </Card>
 
       <Card>
-        <h2 className="font-bold mb-2">সারাংশ</h2>
+        <h2 className="font-bold mb-2">Summary</h2>
         {Object.keys(counts).length === 0 ? (
-          <EmptyState text="এই মাসে কোনো উপস্থিতি রেকর্ড নেই।" />
+          <EmptyState text="No attendance records this month." />
         ) : (
           <div className="flex flex-wrap gap-2">
             {Object.entries(counts).map(([s, c]) => (
@@ -70,18 +76,18 @@ export default async function AttendancePage({
 
       {isCoordinator && (
         <Card>
-          <h2 className="font-bold mb-3">উপস্থিতি যোগ করুন</h2>
+          <h2 className="font-bold mb-3">Add Attendance</h2>
           <form action={addAttendance} className="flex flex-wrap gap-2 items-end">
             <div className="flex-1 min-w-40">
-              <label className={labelCls} htmlFor="user_name">নাম *</label>
-              <input id="user_name" name="user_name" required placeholder="কর্মীর নাম" className={inputCls} />
+              <label className={labelCls} htmlFor="user_name">Name *</label>
+              <input id="user_name" name="user_name" required placeholder="Employee name" className={inputCls} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="att_date">তারিখ *</label>
+              <label className={labelCls} htmlFor="att_date">Date *</label>
               <input id="att_date" name="att_date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className={inputCls} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="status">অবস্থা</label>
+              <label className={labelCls} htmlFor="status">Status</label>
               <select id="status" name="status" className={inputCls}>
                 {Object.entries(ATTENDANCE_LABELS).map(([v, l]) => (
                   <option key={v} value={v}>{l}</option>
@@ -89,41 +95,41 @@ export default async function AttendancePage({
               </select>
             </div>
             <div>
-              <label className={labelCls} htmlFor="hours_clocked">ঘণ্টা</label>
+              <label className={labelCls} htmlFor="hours_clocked">Hours</label>
               <input id="hours_clocked" name="hours_clocked" type="number" step="0.5" placeholder="8.5" className={inputCls + " !w-24"} />
             </div>
             <div>
-              <label className={labelCls} htmlFor="late_minutes">দেরি (মিনিট)</label>
+              <label className={labelCls} htmlFor="late_minutes">Late (minutes)</label>
               <input id="late_minutes" name="late_minutes" type="number" defaultValue={0} className={inputCls + " !w-24"} />
             </div>
-            <button type="submit" className={btnPrimary}>যোগ করুন</button>
+            <button type="submit" className={btnPrimary}>Add</button>
           </form>
         </Card>
       )}
 
       {(rows ?? []).length === 0 ? (
-        <Card><EmptyState text="এই মাসে কোনো রেকর্ড নেই।" /></Card>
+        <Card><EmptyState text="No records this month." /></Card>
       ) : (
         <Card>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left border-b">
-                  <th className="py-2 pr-2">তারিখ</th>
-                  <th className="py-2 pr-2">নাম</th>
-                  <th className="py-2 pr-2">অবস্থা</th>
-                  <th className="py-2 pr-2">ঘণ্টা</th>
-                  <th className="py-2">দেরি</th>
+                  <th className="py-2 pr-2">Date</th>
+                  <th className="py-2 pr-2">Name</th>
+                  <th className="py-2 pr-2">Status</th>
+                  <th className="py-2 pr-2">Hours</th>
+                  <th className="py-2">Late</th>
                 </tr>
               </thead>
               <tbody>
                 {(rows ?? []).map((r) => (
                   <tr key={r.id} className="border-b">
-                    <td className="py-2 pr-2">{formatDateBn(r.att_date)}</td>
+                    <td className="py-2 pr-2">{formatDate(r.att_date)}</td>
                     <td className="py-2 pr-2">{r.user_name}</td>
                     <td className="py-2 pr-2">{ATTENDANCE_LABELS[r.status] ?? r.status}</td>
                     <td className="py-2 pr-2">{r.hours_clocked ?? "—"}</td>
-                    <td className="py-2">{r.late_minutes ? `${r.late_minutes} মি.` : "—"}</td>
+                    <td className="py-2">{r.late_minutes ? `${r.late_minutes} min` : "—"}</td>
                   </tr>
                 ))}
               </tbody>

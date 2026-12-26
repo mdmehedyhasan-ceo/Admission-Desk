@@ -77,7 +77,7 @@ export default function ImportForm() {
     const text = await file.text();
     const rows = parseCsv(text);
     if (rows.length < 2) {
-      setParseError("CSV-এ হেডার ছাড়া কোনো ডেটা সারি নেই।");
+      setParseError("The CSV has no data rows apart from the header.");
       setPreview([]);
       return;
     }
@@ -95,7 +95,7 @@ export default function ImportForm() {
     const iStage = idx(["stage", "স্টেজ"]);
     const iSource = idx(["source", "সোর্স"]);
     if (iName < 0 || iMobile < 0) {
-      setParseError("CSV-এ Name ও Mobile কলাম থাকা আবশ্যক। (হেডার: Name, Mobile, Program, Stage, Source)");
+      setParseError("The CSV must have Name and Mobile columns. (Header: Name, Mobile, Program, Stage, Source)");
       setPreview([]);
       return;
     }
@@ -113,21 +113,21 @@ export default function ImportForm() {
   return (
     <div className="space-y-4">
       <PageTitle
-        title="CSV লিড ইমপোর্ট"
-        subtitle="DataBrandix থেকে CSV এক্সপোর্ট করে এখানে আপলোড করুন — ফোন নম্বর দিয়ে ডুপ্লিকেট বাদ যাবে"
+        title="CSV Lead Import"
+        subtitle="Export a CSV from DataBrandix and upload it here — duplicates are removed by phone number"
       />
 
       <Card>
-        <h2 className="font-bold mb-2">CSV ফরম্যাট</h2>
+        <h2 className="font-bold mb-2">CSV format</h2>
         <p className="text-sm text-slate-600">
-          হেডার: <code className="bg-slate-100 rounded px-1">Name, Mobile, Program, Stage, Source</code>
+          Header: <code className="bg-slate-100 rounded px-1">Name, Mobile, Program, Stage, Source</code>
         </p>
         <p className="text-sm text-slate-600 mt-1">
-          Stage-এর মান: New Lead / In Contact / Hot Call / Visit Scheduled / Visited / Admitted / Rejected-Lost।
-          Source-এর মান: Web / Facebook / Referral / Walk-in / Phone।
+          Stage values: New Lead / In Contact / Hot Call / Visit Scheduled / Visited / Admitted / Rejected-Lost.
+          Source values: Web / Facebook / Referral / Walk-in / Phone.
         </p>
         <p className="text-sm text-slate-600 mt-1">
-          একই মোবাইল নম্বর (শুধু সংখ্যা দিয়ে মিলিয়ে) থাকলে সারিটি বাদ যাবে — কোনো ডুপ্লিকেট তৈরি হবে না।
+          If the same mobile number appears (matched on digits only), that row is skipped — no duplicates are created.
         </p>
         <div className="mt-3">
           <input
@@ -140,9 +140,9 @@ export default function ImportForm() {
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="bg-su-purple text-white font-bold rounded-xl px-4 py-3"
+            className="bg-[#2563EB] text-white font-bold rounded-xl px-4 py-3"
           >
-            📂 CSV ফাইল বাছুন
+            📂 Choose CSV file
           </button>
           {fileName && <span className="ml-2 text-sm text-slate-600">{fileName}</span>}
         </div>
@@ -155,16 +155,16 @@ export default function ImportForm() {
 
       {preview.length > 0 && (
         <Card>
-          <h2 className="font-bold mb-2">প্রিভিউ — প্রথম ২০ সারি (মোট {preview.length}টি)</h2>
+          <h2 className="font-bold mb-2">Preview — first 20 rows (total {preview.length})</h2>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left border-b">
-                  <th className="py-2 pr-2">নাম</th>
-                  <th className="py-2 pr-2">মোবাইল</th>
-                  <th className="py-2 pr-2">প্রোগ্রাম</th>
-                  <th className="py-2 pr-2">স্টেজ</th>
-                  <th className="py-2">সোর্স</th>
+                  <th className="py-2 pr-2">Name</th>
+                  <th className="py-2 pr-2">Mobile</th>
+                  <th className="py-2 pr-2">Program</th>
+                  <th className="py-2 pr-2">Stage</th>
+                  <th className="py-2">Source</th>
                 </tr>
               </thead>
               <tbody>
@@ -185,22 +185,22 @@ export default function ImportForm() {
             <button
               type="submit"
               disabled={pending}
-              className="w-full bg-su-purple text-white font-bold rounded-xl py-3.5 disabled:opacity-60"
+              className="w-full bg-[#2563EB] text-white font-bold rounded-xl py-3.5 disabled:opacity-60"
             >
-              {pending ? "ইমপোর্ট হচ্ছে…" : `${preview.length}টি লিড ইমপোর্ট করুন`}
+              {pending ? "Importing…" : `Import ${preview.length} leads`}
             </button>
           </form>
         </Card>
       )}
 
       {preview.length === 0 && (
-        <Card><EmptyState text="এখনো কোনো ফাইল বাছা হয়নি।" /></Card>
+        <Card><EmptyState text="No file chosen yet." /></Card>
       )}
 
       {state.ok && (
         <Card>
           <p className="text-green-700 font-semibold">
-            ✅ ইমপোর্ট সম্পন্ন — {state.inserted}টি নতুন লিড যোগ হয়েছে, {state.skipped}টি সারি বাদ গেছে (ডুপ্লিকেট বা ভুল তথ্য)।
+            ✅ Import complete — {state.inserted} new leads added, {state.skipped} rows skipped (duplicate or invalid data).
           </p>
         </Card>
       )}
@@ -211,14 +211,14 @@ export default function ImportForm() {
       )}
 
       <Card>
-        <h2 className="font-bold mb-2">নমুনা CSV</h2>
+        <h2 className="font-bold mb-2">Sample CSV</h2>
         <pre className="bg-slate-100 rounded-xl p-3 text-xs overflow-x-auto">
 {`Name,Mobile,Program,Stage,Source
 Demo Student,01000000099,BSc CSE,New Lead,Facebook
 Demo Student 2,01000000098,BBA,In Contact,Web`}
         </pre>
         <p className="text-xs text-slate-500 mt-2">
-          <Badge tone="slate">নমুনা</Badge> উপরের নমুনাটি শুধু ফরম্যাট বোঝানোর জন্য — আসল ডেটা নয়।
+          <Badge tone="slate">Sample</Badge> The sample above is only to show the format — it is not real data.
         </p>
       </Card>
     </div>

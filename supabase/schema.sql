@@ -1041,6 +1041,18 @@ $$;
 -- ---------------------------------------------------------------------------
 -- Grants
 -- ---------------------------------------------------------------------------
+-- Table-level privileges for the authenticated role. WITHOUT these, every
+-- PostgREST read/write fails with 42501 "permission denied for table"
+-- BEFORE Row Level Security is evaluated — so the login profile lookup (and
+-- every other data read) returns nothing even though the RLS policies allow
+-- it. RLS policies still enforce row-level access; the grants only open the
+-- table-level door. (Root cause of the Dec 23–25 "profile not found" login
+-- failure; fixed live in the DB on 2026-12-25.)
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+alter default privileges in schema public grant usage, select on sequences to authenticated;
+
 grant execute on function public.create_human_challenge() to anon, authenticated;
 grant execute on function public.verify_human_challenge(uuid, integer) to anon, authenticated;
 grant execute on function public.check_login_lock(text) to anon, authenticated;

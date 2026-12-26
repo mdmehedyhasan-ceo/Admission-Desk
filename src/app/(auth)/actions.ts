@@ -23,7 +23,7 @@ export async function login(
   const identifierRaw = String(formData.get("identifier") ?? "").trim();
   const password = String(formData.get("password") ?? "");
   if (!identifierRaw || !password) {
-    return { ok: false, error: "ইমেইল/মোবাইল ও পাসওয়ার্ড দিন।" };
+    return { ok: false, error: "Enter your email/mobile and password." };
   }
 
   const supabase = await createServerSupabase();
@@ -36,7 +36,7 @@ export async function login(
   if (lockedUntil) {
     return {
       ok: false,
-      error: "বারবার ভুল পাসওয়ার্ড দেওয়ায় অ্যাকাউন্ট ১৫ মিনিটের জন্য লক আছে। একটু পরে চেষ্টা করুন।",
+      error: "Too many wrong password attempts — this account is locked for 15 minutes. Please try again later.",
     };
   }
 
@@ -49,7 +49,7 @@ export async function login(
     });
     if (!resolved) {
       await supabase.rpc("record_failed_login", { p_identifier: identifier });
-      return { ok: false, error: "এই মোবাইল নম্বরে কোনো অ্যাকাউন্ট নেই।" };
+      return { ok: false, error: "No account exists for this mobile number." };
     }
     email = resolved as string;
   }
@@ -60,7 +60,7 @@ export async function login(
   });
   if (error) {
     await supabase.rpc("record_failed_login", { p_identifier: identifier });
-    return { ok: false, error: "ইমেইল/মোবাইল বা পাসওয়ার্ড ভুল।" };
+    return { ok: false, error: "Email/mobile or password is incorrect." };
   }
 
   await supabase.rpc("reset_login_attempts", { p_identifier: identifier });
@@ -68,7 +68,7 @@ export async function login(
   // Profile check — do NOT rely on getUser() or cookie/session propagation
   // right after sign-in: the cookie-bound client may not yet carry the fresh
   // session, so its PostgREST reads run without a JWT and RLS hides the row
-  // ("প্রোফাইল পাওয়া যায়নি" even though the row exists). Use the user id +
+  // ("Profile not found" even though the row exists). Use the user id +
   // access token returned by signInWithPassword directly, and query through
   // a client that carries that token explicitly. The hand-created Super Admin
   // profile's email column cannot be relied on for the lookup, so fall back
@@ -112,13 +112,13 @@ export async function login(
   }
   if (!profile) {
     await supabase.auth.signOut();
-    return { ok: false, error: "প্রোফাইল পাওয়া যায়নি — Coordinator-এর সাথে যোগাযোগ করুন।" };
+    return { ok: false, error: "Profile not found — please contact the Coordinator." };
   }
   if (!profile.approved) {
     await supabase.auth.signOut();
     return {
       ok: false,
-      error: "আপনার রেজিস্ট্রেশন এখনো অনুমোদন হয়নি। Super Admin বা Coordinator অনুমোদন দিলে লগইন হবে।",
+      error: "Your registration has not been approved yet. You will be able to log in once a Super Admin or Coordinator approves it.",
     };
   }
 
@@ -132,7 +132,7 @@ export async function register(
 ): Promise<ActionResult> {
   // Hidden honeypot field — a bot fills it, a human never sees it.
   if (String(formData.get("website") ?? "").trim() !== "") {
-    return { ok: false, error: "রেজিস্ট্রেশন সম্পন্ন হয়নি। আবার চেষ্টা করুন।" };
+    return { ok: false, error: "Registration did not complete. Please try again." };
   }
 
   const fullName = String(formData.get("full_name") ?? "").trim();
@@ -140,11 +140,11 @@ export async function register(
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
 
-  if (!fullName) return { ok: false, error: "পুরো নাম দিন।" };
-  if (!isValidMobile(mobile)) return { ok: false, error: "সঠিক মোবাইল নম্বর দিন (01XXXXXXXXX)।" };
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "সঠিক ইমেইল দিন।" };
+  if (!fullName) return { ok: false, error: "Enter your full name." };
+  if (!isValidMobile(mobile)) return { ok: false, error: "Enter a valid mobile number (01XXXXXXXXX)." };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Enter a valid email address." };
   if (!isValidPassword(password)) {
-    return { ok: false, error: "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে এবং অক্ষর ও সংখ্যা দুটোই থাকতে হবে।" };
+    return { ok: false, error: "Password must be at least 8 characters and contain both letters and numbers." };
   }
 
   const supabase = await createServerSupabase();
@@ -155,9 +155,9 @@ export async function register(
   });
   if (signUpError) {
     if (signUpError.message.includes("already registered")) {
-      return { ok: false, error: "এই ইমেইলে already একটি অ্যাকাউন্ট আছে — লগইন করুন।" };
+      return { ok: false, error: "An account already exists with this email — please log in." };
     }
-    return { ok: false, error: "রেজিস্ট্রেশন হয়নি: " + signUpError.message };
+    return { ok: false, error: "Registration failed: " + signUpError.message };
   }
 
   // If email confirmation is ON in Supabase, there is no session yet.
@@ -170,7 +170,7 @@ export async function register(
     return {
       ok: false,
       error:
-        "Supabase-এ email confirmation চালু আছে বলে প্রোফাইল তৈরি হয়নি। README-এর ধাপ ১ অনুযায়ী Supabase Auth সেটিংসে 'Confirm email' বন্ধ করুন, তারপর আবার রেজিস্টার করুন।",
+        "The profile was not created because email confirmation is enabled in Supabase. Turn off 'Confirm email' in Supabase Auth settings (step 1 of the README), then register again.",
     };
   }
 
@@ -180,7 +180,7 @@ export async function register(
     p_email: email,
   });
   if (error) {
-    return { ok: false, error: "প্রোফাইল তৈরি হয়নি: " + error.message };
+    return { ok: false, error: "Profile could not be created: " + error.message };
   }
 
   const result = data as { role: string; approved: boolean; recovery_code: string | null };
@@ -189,13 +189,13 @@ export async function register(
       ok: true,
       recoveryCode: result.recovery_code,
       message:
-        "আপনিই প্রথম রেজিস্ট্রেশনকারী — আপনি Super Admin হয়েছেন। নিচের recovery code-টি নিরাপদে সংরক্ষণ করুন; এটি আর দেখানো হবে না।",
+        "You are the first person to register — you have become the Super Admin. Save the recovery code below somewhere safe; it will not be shown again.",
     };
   }
   return {
     ok: true,
     message:
-      "রেজিস্ট্রেশন জমা হয়েছে। Super Admin বা Coordinator অনুমোদন দিলে তবেই লগইন করতে পারবেন।",
+      "Registration submitted. You will be able to log in once a Super Admin or Coordinator approves it.",
   };
 }
 
@@ -212,7 +212,7 @@ export async function requestPasswordReset(
 ): Promise<ActionResult> {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return { ok: false, error: "সঠিক ইমেইল দিন।" };
+    return { ok: false, error: "Enter a valid email address." };
   }
 
   // The recovery email must land on /auth/callback so the ?code= can be
@@ -225,13 +225,13 @@ export async function requestPasswordReset(
   const supabase = await createServerSupabase();
   const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
   if (error) {
-    return { ok: false, error: "ইমেইল পাঠানো যায়নি: " + error.message };
+    return { ok: false, error: "Email could not be sent: " + error.message };
   }
 
   // Same message whether or not the email has an account — never reveal it.
   return {
     ok: true,
-    message: "ইমেইল পাঠানো হয়েছে — ইনবক্স দেখুন। লিংকটি ১ ঘণ্টা কার্যকর থাকবে। স্প্যাম ফোল্ডারটিও দেখুন।",
+    message: "Email sent — please check your inbox. The link is valid for 1 hour. Also check your spam folder.",
   };
 }
 
@@ -245,11 +245,11 @@ export async function resetPassword(
   if (!isValidPassword(password)) {
     return {
       ok: false,
-      error: "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে এবং অক্ষর ও সংখ্যা দুটোই থাকতে হবে।",
+      error: "Password must be at least 8 characters and contain both letters and numbers.",
     };
   }
   if (password !== confirm) {
-    return { ok: false, error: "দুটি পাসওয়ার্ড মিলছে না — আবার লিখুন।" };
+    return { ok: false, error: "The two passwords do not match — please re-enter them." };
   }
 
   const supabase = await createServerSupabase();
@@ -258,14 +258,14 @@ export async function resetPassword(
     // The recovery link may use the #access_token style, whose session the
     // server cannot see — the form then retries via the browser client.
     if (error.message.includes("session") || error.message.includes("Auth session")) {
-      return { ok: false, code: "no-session", error: "সেশন পাওয়া যায়নি — লিংকটি আবার খুলুন।" };
+      return { ok: false, code: "no-session", error: "Session not found — please open the link again." };
     }
-    return { ok: false, error: "পাসওয়ার্ড পরিবর্তন হয়নি: " + error.message };
+    return { ok: false, error: "Password was not changed: " + error.message };
   }
 
   await supabase.auth.signOut();
   return {
     ok: true,
-    message: "পাসওয়ার্ড পরিবর্তন হয়েছে — নতুন পাসওয়ার্ড দিয়ে লগইন করুন।",
+    message: "Password changed — please log in with your new password.",
   };
 }
