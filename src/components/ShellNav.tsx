@@ -18,6 +18,8 @@ const ADMISSION_LEAD_ITEMS: NavItem[] = [
   { href: "/tl-desk", label: "TL Admission Desk" },
   { href: "/home", label: "My Dashboard" },
   { href: "/leads", label: "Lead Contacts" },
+  { href: "/my-calls", label: "My Calls Today" },
+  { href: "/bad-contacts", label: "Bad Contacts" },
   { href: "/support-desk", label: "Lead Support Desk" },
   { href: "/duty", label: "Officer Duty" },
   { href: "/performance", label: "My Performance" },
@@ -199,6 +201,7 @@ export default function ShellNav({
   initials,
   roleLabel,
   role,
+  canViewRolesAccess,
   unread,
 }: {
   children: React.ReactNode;
@@ -206,6 +209,7 @@ export default function ShellNav({
   initials: string;
   roleLabel: string;
   role: Role;
+  canViewRolesAccess: boolean;
   unread: number;
 }) {
   const pathname = usePathname();
@@ -356,6 +360,11 @@ export default function ShellNav({
             <Link href="/settings" className={linkCls("/settings")}>
               Settings
             </Link>
+            {canViewRolesAccess && (
+              <Link href="/admin/roles" className={linkCls("/admin/roles")}>
+                Roles &amp; Access
+              </Link>
+            )}
           </div>
         </nav>
         <div className="mt-auto px-5 py-3 text-[11px] text-slate-500 border-t border-white/10">

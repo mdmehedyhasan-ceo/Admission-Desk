@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { getSessionUser } from "@/lib/auth";
+import { getEffectiveAccess, canAccess } from "@/lib/roles";
 import { ROLE_LABELS } from "@/lib/constants";
 import ShellNav from "@/components/ShellNav";
 
@@ -25,12 +26,18 @@ export default async function AppShell({ children }: { children: React.ReactNode
     .slice(0, 2)
     .join("");
 
+  // Effective permissions (custom role matrix when one is assigned, else the
+  // built-in matrix). Only used here to gate the Roles & Access nav entry.
+  const access = await getEffectiveAccess(session);
+  const canViewRolesAccess = canAccess(access, "roles_access", "view");
+
   return (
     <ShellNav
       name={session.profile.full_name}
       initials={initials}
       roleLabel={ROLE_LABELS[session.profile.role] ?? session.profile.role}
       role={session.profile.role}
+      canViewRolesAccess={canViewRolesAccess}
       unread={unread ?? 0}
     >
       {children}

@@ -141,6 +141,7 @@ const OUTCOMES = [
   "Connected (talked)",
   "No answer",
   "Switched off",
+  "Unreachable",
   "Call back later",
   "Busy",
   "Wrong Number",
