@@ -3,7 +3,9 @@
 import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { LeadStage } from "@/lib/types";
+import { LOST_REASONS } from "@/lib/constants";
 import {
+  getLogContactContext,
   logContact,
   changeStageDetail,
   markAsLost,
@@ -11,44 +13,21 @@ import {
   reassignOfficer,
   scheduleVisit,
   type LeadDetailActionResult,
+  type LogContactContext,
+  type LogContactHistoryRow,
 } from "@/app/(app)/leads/[id]/actions";
-import { LOG_CONTACT_STAGES } from "@/app/(app)/leads/[id]/stage-labels";
+import { STAGE_EN_LABELS } from "@/app/(app)/leads/[id]/stage-labels";
+import {
+  formatDateTimeNoComma,
+  initialsOf,
+  leadAgeLabel,
+  parseContactBody,
+  relativeLastContact,
+} from "./log-contact-format";
 
 /* ------------------------------------------------------------------ */
 /* Shared bits                                                         */
 /* ------------------------------------------------------------------ */
-
-const OUTCOMES = [
-  "Answered/Connected",
-  "No Answer",
-  "Busy",
-  "Wrong Number",
-  "Call Back Later",
-  "Not Interested",
-];
-
-const PROSPECTS: { value: string; label: string; cls: string; activeCls: string }[] = [
-  { value: "positive", label: "Positive", cls: "border-green-500 text-green-700", activeCls: "bg-green-600 text-white border-green-600" },
-  { value: "maybe", label: "Maybe", cls: "border-amber-500 text-amber-700", activeCls: "bg-amber-500 text-white border-amber-500" },
-  { value: "negative", label: "Negative", cls: "border-red-500 text-red-700", activeCls: "bg-red-600 text-white border-red-600" },
-  { value: "declined", label: "Declined", cls: "border-slate-400 text-slate-600", activeCls: "bg-slate-600 text-white border-slate-600" },
-];
-
-const LOST_REASONS = [
-  "Course Changed",
-  "Not interested",
-  "Financial Issue",
-  "Wrong Number",
-  "No Response",
-  "Already Admitted Elsewhere",
-  "Family Issue",
-  "No Follow-up Required",
-  "Low GPA",
-  "Already Admitted",
-  "Location Issue",
-  "Bad Contact",
-  "Other",
-];
 
 const STAGE_OPTIONS: { value: LeadStage; label: string }[] = [
   { value: "new_lead", label: "New Lead" },
@@ -84,21 +63,239 @@ function ActionResult({ state }: { state: LeadDetailActionResult }) {
   return null;
 }
 
+function Icon({ d, className = "w-4 h-4" }: { d: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={className} aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d={d} />
+    </svg>
+  );
+}
+
+function TargetIcon({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+const PHONE_D =
+  "M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z";
+const CHAT_D =
+  "M8.625 12a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 01-2.555-.337A5.972 5.972 0 015.41 20.97a5.969 5.969 0 01-.474-.065 4.48 4.48 0 00.978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25z";
+const CALENDAR_D =
+  "M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5";
+const BELL_D =
+  "M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0";
+const CHECK_D = "M4.5 12.75l6 6 9-13.5";
+const LOCK_D =
+  "M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z";
+const USER_D =
+  "M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z";
+const TREND_UP_D =
+  "M2.25 18L9 11.25l4.306 4.307a11.95 11.95 0 015.814-5.519l2.74-1.22m0 0l-5.94-2.28m5.94 2.28l-2.28 5.941";
+const FLAME_D =
+  "M15.362 5.214A8.252 8.252 0 0112 21 8.25 8.25 0 016.038 7.047 8.287 8.287 0 009 9.601a8.983 8.983 0 013.361-6.867 8.21 8.21 0 003 2.48zM12 18a3.75 3.75 0 00.495-7.468 5.99 5.99 0 00-1.925 3.547 5.975 5.975 0 01-2.133-1.001A3.75 3.75 0 0012 18z";
+const NO_SYMBOL_D =
+  "M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636";
+const PAUSE_D = "M9 5v14M15 5v14";
+
 /* ------------------------------------------------------------------ */
-/* Log Contact modal (spec section 4)                                  */
+/* Log Contact modal (DataBrandix screenshots are the authority)       */
 /* ------------------------------------------------------------------ */
 
-export type Channel = "call" | "whatsapp" | "sms" | "email";
+/**
+ * "call" is a legacy alias for "phone_call": the older trigger buttons
+ * (e.g. the lead-detail action row) still pass "call". The modal
+ * normalises it to "phone_call" on open.
+ */
+export type Channel =
+  | "call"
+  | "phone_call"
+  | "whatsapp_call"
+  | "whatsapp"
+  | "sms"
+  | "email"
+  | "in_person"
+  | "note";
+
+type ChannelValue = Exclude<Channel, "call">;
+
+const CHANNEL_OPTIONS: { value: ChannelValue; label: string }[] = [
+  { value: "phone_call", label: "Phone Call" },
+  { value: "whatsapp_call", label: "WhatsApp Call" },
+  { value: "whatsapp", label: "WhatsApp" },
+  { value: "sms", label: "SMS" },
+  { value: "email", label: "Email" },
+  { value: "in_person", label: "In-person" },
+  { value: "note", label: "Note" },
+];
+
+function normalizeChannel(channel: Channel): ChannelValue {
+  return channel === "call" ? "phone_call" : channel;
+}
+
+/** Must match the OUTCOMES list in app/(app)/leads/[id]/actions.ts. */
+const OUTCOMES = [
+  "Connected (talked)",
+  "No answer",
+  "Switched off",
+  "Call back later",
+  "Busy",
+  "Wrong Number",
+  "Not Interested",
+];
+
+type ProspectValue = "positive" | "maybe" | "negative" | "declined";
+
+const PROSPECTS: {
+  value: ProspectValue;
+  label: string;
+  dot: string;
+  selected: string;
+}[] = [
+  { value: "positive", label: "Positive", dot: "bg-green-500", selected: "border-green-500 bg-green-50 text-green-700" },
+  { value: "maybe", label: "Maybe", dot: "bg-amber-500", selected: "border-amber-500 bg-amber-50 text-amber-700" },
+  { value: "negative", label: "Negative", dot: "bg-orange-500", selected: "border-orange-500 bg-orange-50 text-orange-700" },
+  { value: "declined", label: "Declined", dot: "bg-red-500", selected: "border-red-500 bg-red-50 text-red-700" },
+];
+
+const PROSPECT_PILL: Record<string, string> = {
+  positive: "bg-green-50 text-green-700",
+  maybe: "bg-amber-50 text-amber-700",
+  negative: "bg-orange-50 text-orange-700",
+  declined: "bg-red-50 text-red-700",
+};
+
+type MoveValue = "stay" | "in_contact" | "hot_call" | "visit_scheduled" | "rejected_lost";
+
+/**
+ * Prospects-gated stage moves (mirrored server-side in actions.ts):
+ *   Positive -> Stay / In Contact / Hot Call / Schedule Visit
+ *   Maybe    -> Stay / In Contact
+ *   Negative -> Stay only (log only)
+ *   Declined -> Stay / Lost (Lost needs a lost reason)
+ */
+const ALLOWED_MOVES: Record<ProspectValue, MoveValue[]> = {
+  positive: ["stay", "in_contact", "hot_call", "visit_scheduled"],
+  maybe: ["stay", "in_contact"],
+  negative: ["stay"],
+  declined: ["stay", "rejected_lost"],
+};
+
+const MOVE_HINTS: Record<ProspectValue, string> = {
+  positive: "Positive — In Contact / Hot Call / Schedule Visit are open.",
+  maybe: "Maybe — only In Contact is open. Hot Call and Schedule Visit stay locked.",
+  negative: "Negative — no stage move. This contact is logged only.",
+  declined: "Declined — no stage move. Choose Lost below to mark this lead as lost.",
+};
+
+type MoveIconKind = "pause" | "chat" | "flame" | "calendar" | "lost";
+
+const MOVE_OPTIONS: { value: MoveValue; label: string; icon: MoveIconKind }[] = [
+  { value: "stay", label: "Stay · log", icon: "pause" },
+  { value: "in_contact", label: "In Contact", icon: "chat" },
+  { value: "hot_call", label: "Hot Call", icon: "flame" },
+  { value: "visit_scheduled", label: "Schedule Visit", icon: "calendar" },
+  { value: "rejected_lost", label: "Lost", icon: "lost" },
+];
+
+const MOVE_ICONS: Record<MoveIconKind, string> = {
+  pause: PAUSE_D,
+  chat: CHAT_D,
+  flame: FLAME_D,
+  calendar: CALENDAR_D,
+  lost: NO_SYMBOL_D,
+};
+
+function stageTone(stage: string): string {
+  if (stage === "hot_call") return "bg-amber-100 text-amber-800";
+  if (stage === "rejected_lost") return "bg-red-100 text-red-700";
+  if (stage === "admitted" || stage === "visited") return "bg-green-100 text-green-700";
+  return "bg-slate-100 text-slate-700";
+}
+
+function channelTone(channel: string): { bg: string; d: string } {
+  switch (channel) {
+    case "SMS":
+      return { bg: "bg-sky-500", d: CHAT_D };
+    case "Email":
+      return { bg: "bg-blue-600", d: CHAT_D };
+    case "In-person":
+      return { bg: "bg-amber-500", d: USER_D };
+    case "Note":
+      return { bg: "bg-slate-500", d: CHAT_D };
+    default:
+      return { bg: "bg-green-600", d: PHONE_D };
+  }
+}
+
+function PreviousContactRow({ row }: { row: LogContactHistoryRow }) {
+  const parsed = parseContactBody(row.body);
+  const channelLabel = parsed.channel || (row.kind === "call" ? "Call" : "Note");
+  const tone = channelTone(channelLabel);
+  return (
+    <li className="relative ml-2 border-l-2 border-slate-200 pb-5 pl-4 last:pb-0">
+      <span
+        className={`absolute -left-3 top-0 flex h-6 w-6 items-center justify-center rounded-md ${tone.bg} text-white`}
+      >
+        <Icon d={tone.d} className="h-3.5 w-3.5" />
+      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-bold">{channelLabel}</span>
+        {row.outcome && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-xs font-semibold text-green-700">
+            <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+            {row.outcome}
+          </span>
+        )}
+        {parsed.prospects && (
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+              PROSPECT_PILL[parsed.prospects] ?? "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {parsed.prospectsLabel}
+          </span>
+        )}
+      </div>
+      {parsed.note && (
+        <div className="mt-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">
+          Note: {parsed.note}
+        </div>
+      )}
+      {parsed.summary && (
+        <p className="mt-1.5 text-sm text-slate-700">
+          <span className="text-slate-500">Call Summary:</span> {parsed.summary}
+        </p>
+      )}
+      {parsed.nextFollowup && (
+        <p className="mt-0.5 text-sm text-slate-700">
+          <span className="text-slate-500">Next Follow-up:</span> {parsed.nextFollowup}
+        </p>
+      )}
+      {parsed.duration && (
+        <p className="mt-0.5 text-xs text-slate-500">Duration: {parsed.duration}</p>
+      )}
+      <p className="mt-1 text-xs text-slate-500">
+        {formatDateTimeNoComma(row.createdAt)} · {row.authorName || "—"}
+      </p>
+    </li>
+  );
+}
 
 export function LogContactModal({
   leadId,
   leadName,
+  leadStage,
   open,
   presetChannel,
   onClose,
 }: {
   leadId: string;
   leadName: string;
+  leadStage?: LeadStage;
   open: boolean;
   presetChannel: Channel;
   onClose: () => void;
@@ -107,21 +304,49 @@ export function LogContactModal({
   const [state, formAction, pending] = useActionState(logContact, {
     ok: false,
   } as LeadDetailActionResult);
-  const [channel, setChannel] = useState<Channel>(presetChannel);
-  const [prospects, setProspects] = useState<string>("");
-  const closedRef = useRef(false);
+  const [channel, setChannel] = useState<ChannelValue>(normalizeChannel(presetChannel));
+  const [outcome, setOutcome] = useState("");
+  const [prospects, setProspects] = useState<ProspectValue>("positive");
+  const [move, setMove] = useState<MoveValue>("stay");
+  const [lostReason, setLostReason] = useState("");
+  const [followupAt, setFollowupAt] = useState("");
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [context, setContext] = useState<LogContactContext | null>(null);
+  const [contextError, setContextError] = useState("");
+  const [formKey, setFormKey] = useState(0);
+  const submittedRef = useRef(false);
 
-  // Sync the preset channel every time the modal opens.
+  // Fresh state + previous contacts every time the modal opens.
   useEffect(() => {
-    if (open) {
-      setChannel(presetChannel);
-      closedRef.current = false;
-    }
-  }, [open, presetChannel]);
+    if (!open) return;
+    setChannel(normalizeChannel(presetChannel));
+    setOutcome("");
+    setProspects("positive");
+    setMove("stay");
+    setLostReason("");
+    setFollowupAt("");
+    setDetailsOpen(false);
+    setContext(null);
+    setContextError("");
+    submittedRef.current = false;
+    setFormKey((k) => k + 1);
+    let cancelled = false;
+    getLogContactContext(leadId).then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.context) setContext(res.context);
+      else setContextError(res.error ?? "Previous contacts could not be loaded.");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, presetChannel, leadId]);
 
+  // Close on a successful save. The guard matters because the action state
+  // survives the modal closing: without it, a stale ok=true would close
+  // the modal the moment it is opened again.
   useEffect(() => {
-    if (state.ok && open && !closedRef.current) {
-      closedRef.current = true;
+    if (state.ok && open && submittedRef.current) {
+      submittedRef.current = false;
       onClose();
       router.refresh();
     }
@@ -129,113 +354,334 @@ export function LogContactModal({
 
   if (!open) return null;
 
+  const stage = context?.stage ?? leadStage ?? "";
+  const stageLabel = stage ? (STAGE_EN_LABELS[stage as LeadStage] ?? stage) : "";
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Log Contact">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-5">
-        <h2 className="text-lg font-bold">Log Contact</h2>
-        <p className="text-sm text-slate-500 mt-0.5">
-          Log a call, WhatsApp, SMS or email for {leadName}.
-        </p>
-
-        <form action={formAction} className="space-y-4 mt-4">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+        <form
+          key={formKey}
+          action={formAction}
+          onSubmit={() => {
+            submittedRef.current = true;
+          }}
+          className="flex min-h-0 flex-1 flex-col"
+        >
           <input type="hidden" name="lead_id" value={leadId} />
           <input type="hidden" name="prospects" value={prospects} />
+          <input type="hidden" name="move" value={move} />
 
-          <div>
-            <label className={labelCls} htmlFor="log-channel">Channel *</label>
-            <select
-              id="log-channel"
-              name="channel"
-              value={channel}
-              onChange={(e) => setChannel(e.target.value as Channel)}
-              className={inputCls}
-              required
-            >
-              <option value="call">Call</option>
-              <option value="whatsapp">WhatsApp</option>
-              <option value="sms">SMS</option>
-              <option value="email">Email</option>
-            </select>
-          </div>
-
-          <div>
-            <label className={labelCls} htmlFor="log-outcome">Outcome *</label>
-            <select id="log-outcome" name="outcome" className={inputCls} required defaultValue="">
-              <option value="" disabled>Select an outcome</option>
-              {OUTCOMES.map((o) => (
-                <option key={o} value={o}>{o}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className={labelCls} htmlFor="log-summary">Call Summary</label>
-            <textarea
-              id="log-summary"
-              name="summary"
-              rows={3}
-              placeholder="Write a short summary of the conversation..."
-              className={inputCls}
-            />
-          </div>
-
-          <div>
-            <span className={labelCls}>Prospects *</span>
-            <div className="flex flex-wrap gap-2 mt-1">
-              {PROSPECTS.map((p) => (
-                <button
-                  key={p.value}
-                  type="button"
-                  onClick={() => setProspects(p.value)}
-                  className={`rounded-lg border-2 px-4 py-2 text-sm font-semibold ${
-                    prospects === p.value ? p.activeCls : p.cls + " bg-white"
-                  }`}
-                  aria-pressed={prospects === p.value}
-                >
-                  {p.label}
-                </button>
-              ))}
+          {/* Header: avatar, LOG CONTACT • N contacts, name, stage, last contact / lead age */}
+          <div className="flex items-start gap-3 border-b border-slate-100 px-5 pb-4 pt-5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-600 text-lg font-bold text-white">
+              {initialsOf(leadName)}
             </div>
-          </div>
-
-          <div>
-            <label className={labelCls} htmlFor="log-stage">Move to stage *</label>
-            <select
-              id="log-stage"
-              name="stage"
-              className={inputCls + " disabled:bg-slate-100 disabled:text-slate-400"}
-              required
-              disabled={!prospects}
-              defaultValue=""
-            >
-              <option value="" disabled>Select a stage</option>
-              {LOG_CONTACT_STAGES.map((s) => (
-                <option key={s.value} value={s.value}>{s.label}</option>
-              ))}
-            </select>
-            {!prospects && (
-              <p className="text-xs text-slate-500 mt-1">
-                Please select a prospect first to unlock this field.
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold tracking-wider text-blue-600">LOG CONTACT</span>
+                {context && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
+                    <Icon d={CHAT_D} className="h-3 w-3" />
+                    {context.contactCount} contacts
+                  </span>
+                )}
+              </div>
+              <h2 className="mt-0.5 truncate text-lg font-bold leading-tight">{leadName}</h2>
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
+                {stageLabel && (
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold ${stageTone(stage)}`}>
+                    <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                    {stageLabel}
+                  </span>
+                )}
+                <span>
+                  Last contact {context ? relativeLastContact(context.lastContactAt) : "…"} · Lead age{" "}
+                  {context ? leadAgeLabel(context.createdAt) : "…"}
+                </span>
               </p>
-            )}
-          </div>
-
-          <div>
-            <span className={labelCls}>Next Follow-up *</span>
-            <div className="flex gap-2">
-              <input type="date" name="followup_date" defaultValue={todayISO()} required className={inputCls} />
-              <input type="time" name="followup_time" defaultValue="11:00" required className={inputCls} />
             </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="px-1 text-2xl leading-none text-slate-400 hover:text-slate-700"
+            >
+              ×
+            </button>
           </div>
 
-          <ActionResult state={state} />
+          {/* Scrollable body */}
+          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-4">
+            <section>
+              <div className="flex items-center gap-3">
+                <h3 className="text-xs font-bold tracking-wider text-slate-500">THIS CONTACT</h3>
+                <span className="h-px flex-1 bg-slate-200" />
+              </div>
 
-          <div className="flex justify-end gap-2 pt-1">
+              <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className={labelCls} htmlFor="log-channel">Channel *</label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md bg-blue-600 text-white">
+                      <Icon d={PHONE_D} className="h-3.5 w-3.5" />
+                    </span>
+                    <select
+                      id="log-channel"
+                      name="channel"
+                      value={channel}
+                      onChange={(e) => setChannel(e.target.value as ChannelValue)}
+                      className={inputCls + " appearance-none pl-11 pr-8"}
+                      required
+                    >
+                      <option value="" disabled>-- Select channel --</option>
+                      {CHANNEL_OPTIONS.map((c) => (
+                        <option key={c.value} value={c.value}>{c.label}</option>
+                      ))}
+                    </select>
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">▾</span>
+                  </div>
+                </div>
+                <div>
+                  <label className={labelCls} htmlFor="log-outcome">Outcome *</label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md bg-indigo-500 text-white">
+                      <TargetIcon className="h-3.5 w-3.5" />
+                    </span>
+                    <select
+                      id="log-outcome"
+                      name="outcome"
+                      value={outcome}
+                      onChange={(e) => setOutcome(e.target.value)}
+                      className={inputCls + " appearance-none pl-11 pr-8"}
+                      required
+                    >
+                      <option value="" disabled>-- Select --</option>
+                      {OUTCOMES.map((o) => (
+                        <option key={o} value={o}>{o}</option>
+                      ))}
+                    </select>
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">▾</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4">
+                <label className={labelCls} htmlFor="log-summary">Call Summary</label>
+                <textarea
+                  id="log-summary"
+                  name="summary"
+                  rows={3}
+                  placeholder="What the student said (Bangla is fine)"
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="mt-4">
+                <span className={labelCls}>Prospects</span>
+                <div className="mt-1 flex flex-wrap gap-2">
+                  {PROSPECTS.map((p) => {
+                    const selected = prospects === p.value;
+                    return (
+                      <button
+                        key={p.value}
+                        type="button"
+                        onClick={() => {
+                          setProspects(p.value);
+                          if (!ALLOWED_MOVES[p.value].includes(move)) setMove("stay");
+                        }}
+                        className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold ${
+                          selected ? p.selected : "border-slate-300 bg-white text-slate-600"
+                        }`}
+                        aria-pressed={selected}
+                      >
+                        <span className={`h-2 w-2 rounded-full ${selected ? p.dot : "bg-slate-300"}`} />
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Move to stage — amber box, Prospects-gated */}
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <p className="flex items-center gap-2 text-sm font-bold text-amber-800">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-white">
+                    <Icon d={TREND_UP_D} className="h-3.5 w-3.5" />
+                  </span>
+                  Move to stage
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {MOVE_OPTIONS.map((opt) => {
+                    const allowed = ALLOWED_MOVES[prospects].includes(opt.value);
+                    const selected = move === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={!allowed}
+                        onClick={() => setMove(opt.value)}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-semibold disabled:cursor-not-allowed ${
+                          selected
+                            ? "border-amber-500 bg-white text-slate-800 shadow-sm"
+                            : allowed
+                              ? "border-slate-300 bg-white text-slate-700"
+                              : "border-slate-200 bg-slate-100 text-slate-400"
+                        }`}
+                        aria-pressed={selected}
+                        title={allowed ? undefined : "Locked for this prospect rating"}
+                      >
+                        <Icon d={MOVE_ICONS[opt.icon]} className="h-4 w-4" />
+                        {opt.label}
+                        {!allowed && <Icon d={LOCK_D} className="h-3.5 w-3.5" />}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-2.5 text-xs text-amber-800/80">{MOVE_HINTS[prospects]}</p>
+                {move === "rejected_lost" && (
+                  <div className="mt-3">
+                    <label className={labelCls} htmlFor="log-lost-reason">Lost reason *</label>
+                    <select
+                      id="log-lost-reason"
+                      name="lost_reason"
+                      value={lostReason}
+                      onChange={(e) => setLostReason(e.target.value)}
+                      className={inputCls}
+                      required
+                    >
+                      <option value="" disabled>Select a lost reason</option>
+                      {LOST_REASONS.map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {/* Next Follow-up */}
+              <div className="mt-4">
+                <label className={labelCls} htmlFor="log-followup">Next Follow-up *</label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md bg-blue-600 text-white">
+                    <Icon d={CALENDAR_D} className="h-3.5 w-3.5" />
+                  </span>
+                  {!followupAt && (
+                    <span className="pointer-events-none absolute left-11 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                      Pick date &amp; time
+                    </span>
+                  )}
+                  <input
+                    id="log-followup"
+                    type="datetime-local"
+                    name="followup_at"
+                    value={followupAt}
+                    onChange={(e) => setFollowupAt(e.target.value)}
+                    required
+                    className={inputCls + " pl-11" + (followupAt ? "" : " text-transparent")}
+                  />
+                </div>
+              </div>
+
+              {/* Send Reminder */}
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-400 text-white">
+                    <Icon d={BELL_D} className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-bold">Send Reminder</p>
+                    <p className="text-xs text-slate-500">Remind me on the follow-up day</p>
+                  </div>
+                </div>
+                <label className="relative inline-flex shrink-0 cursor-pointer items-center">
+                  <input type="checkbox" name="reminder" defaultChecked className="peer sr-only" />
+                  <span className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-blue-600" />
+                  <span className="pointer-events-none absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition peer-checked:translate-x-5" />
+                  <span className="sr-only">Send reminder</span>
+                </label>
+              </div>
+
+              {/* More details */}
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => setDetailsOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600"
+                  aria-expanded={detailsOpen}
+                >
+                  <span className={`inline-block transition-transform ${detailsOpen ? "rotate-90" : ""}`}>›</span>
+                  More details
+                </button>
+                {detailsOpen && (
+                  <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <label className={labelCls} htmlFor="log-duration">Call duration (minutes)</label>
+                    <input
+                      id="log-duration"
+                      type="number"
+                      name="duration"
+                      min={1}
+                      max={999}
+                      placeholder="e.g. 5"
+                      className={inputCls}
+                    />
+                    <p className="mt-1 text-xs text-slate-500">Optional — saved with this contact log.</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Note */}
+              <div className="mt-4">
+                <label className={labelCls} htmlFor="log-note">Note *</label>
+                <textarea
+                  id="log-note"
+                  name="note"
+                  rows={3}
+                  required
+                  placeholder="What happened / what was said"
+                  className={inputCls}
+                />
+              </div>
+            </section>
+
+            {/* Previous contacts */}
+            <section>
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-bold tracking-wider text-slate-500">PREVIOUS CONTACTS</h3>
+                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-700">
+                  {context ? context.contactCount : "…"}
+                </span>
+              </div>
+              <div className="mt-3">
+                {contextError && <p className="text-sm font-semibold text-red-700">{contextError}</p>}
+                {!context && !contextError && (
+                  <p className="text-sm text-slate-500">Loading previous contacts…</p>
+                )}
+                {context && context.contacts.length === 0 && (
+                  <p className="text-sm text-slate-500">No previous contacts yet.</p>
+                )}
+                {context && context.contacts.length > 0 && (
+                  <ol>
+                    {context.contacts.map((c) => (
+                      <PreviousContactRow key={c.id} row={c} />
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </section>
+          </div>
+
+          {/* Footer */}
+          <div className="flex items-center gap-2 border-t border-slate-100 px-5 py-4">
+            <div className="mr-auto">
+              <ActionResult state={state} />
+            </div>
             <button type="button" onClick={onClose} className={btnGhost}>
               Close
             </button>
             <button type="submit" disabled={pending} className={btnBlue + " disabled:opacity-60"}>
-              {pending ? "Saving..." : "Log Contact"}
+              <Icon d={CHECK_D} className="h-4 w-4" />
+              {pending ? "Saving..." : "Save"}
             </button>
           </div>
         </form>
@@ -273,7 +719,7 @@ export function LeadDetailActions({
   const router = useRouter();
   const [starred, setStarred] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalChannel, setModalChannel] = useState<Channel>("call");
+  const [modalChannel, setModalChannel] = useState<Channel>("phone_call");
   const [actionOpen, setActionOpen] = useState(false);
   const [actionView, setActionView] = useState<"menu" | "stage" | "lost" | "reassign">("menu");
   const [followUpOpen, setFollowUpOpen] = useState(false);
@@ -452,15 +898,15 @@ export function LeadDetailActions({
               )}
             </div>
 
-            <button type="button" onClick={() => openModal("call")} className={btnNavy}>
+            <button type="button" onClick={() => openModal("phone_call")} className={btnNavy}>
               Log Contact
             </button>
             <button type="button" onClick={() => { setVisitOpen((v) => !v); setFollowUpOpen(false); setActionOpen(false); }} className={btnNavy}>
               Visit
             </button>
-            {/* "Call" opens the Log Contact modal with Channel preset to Call.
+            {/* "Call" opens the Log Contact modal with Channel preset to Phone Call.
                 It does NOT dial anything — no telephony exists in this CRM. */}
-            <button type="button" onClick={() => openModal("call")} className={btnBlue} title="Log a call — does not dial the number">
+            <button type="button" onClick={() => openModal("phone_call")} className={btnBlue} title="Log a call — does not dial the number">
               Call
             </button>
             <button type="button" onClick={() => openModal("whatsapp")} className={btnGreen}>
@@ -532,6 +978,7 @@ export function LeadDetailActions({
       <LogContactModal
         leadId={leadId}
         leadName={leadName}
+        leadStage={leadStage}
         open={modalOpen}
         presetChannel={modalChannel}
         onClose={() => setModalOpen(false)}

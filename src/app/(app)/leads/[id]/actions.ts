@@ -3,22 +3,32 @@
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite, type SessionUser } from "@/lib/auth";
+import { LOST_REASONS } from "@/lib/constants";
 import type { LeadStage } from "@/lib/types";
 import { STAGE_EN_LABELS } from "./stage-labels";
+import {
+  buildContactBody,
+  formatDateTimeNoComma,
+  isContactLogRow,
+} from "@/components/leads/log-contact-format";
 
 /*
  * Lead detail actions — Log Contact / stage / follow-up / lost / reassign / visit.
  *
  * KIND-CONSTRAINT WORKAROUND (read from supabase/schema.sql):
  * lead_notes.kind is CHECK-constrained to ('call','note','visit','followup','system').
- * There is NO 'whatsapp', 'sms' or 'email' kind. So:
- *   - Channel "Call"     -> kind 'call'
- *   - Channel "WhatsApp" / "SMS" / "Email" -> kind 'note', with the channel
- *     encoded as a "[WhatsApp]" / "[SMS]" / "[Email]" prefix at the start of
- *     the body. The detail page counts and filters Communication tabs by
- *     that prefix, so the totals and tab tables still work.
+ * There is NO 'whatsapp', 'sms' or 'email' kind, and no channel / prospects /
+ * call-summary / note columns at all. So a contact log is stored as ONE body
+ * string (built by buildContactBody in components/leads/log-contact-format.ts):
+ *   "[Phone Call] Prospects: Positive" + note + "Call Summary: ..." +
+ *   "Next Follow-up: ..." + optional "Duration: ... min" / "Reminder: On"
+ * with kind 'call' for Phone Call and kind 'note' for every other channel.
+ * The detail page counts and filters Communication tabs by that prefix, so
+ * the totals and tab tables still work. First-class columns are proposed in
+ * supabase/migrations/20261226-log-contact-parity.sql (NOT applied).
  *   - Stage changes are recorded as a second row with kind 'system' and body
  *     "Stage changed from <old> to <new>" so the Activity timeline shows them.
+ *   - "Stay · log" (move = "stay") logs the contact without changing the stage.
  */
 
 export interface LeadDetailActionResult {
@@ -36,22 +46,46 @@ const VALID_STAGES: LeadStage[] = [
   "rejected_lost",
 ];
 
-const CHANNELS = ["call", "whatsapp", "sms", "email"] as const;
+const CHANNELS = [
+  "phone_call",
+  "whatsapp_call",
+  "whatsapp",
+  "sms",
+  "email",
+  "in_person",
+  "note",
+] as const;
 type Channel = (typeof CHANNELS)[number];
 
 const CHANNEL_LABELS: Record<Channel, string> = {
-  call: "Call",
+  phone_call: "Phone Call",
+  whatsapp_call: "WhatsApp Call",
   whatsapp: "WhatsApp",
   sms: "SMS",
   email: "Email",
+  in_person: "In-person",
+  note: "Note",
 };
 
+/** lead_notes.kind for a channel: only Phone Call has a 'call' kind. */
+const CHANNEL_KIND: Record<Channel, "call" | "note"> = {
+  phone_call: "call",
+  whatsapp_call: "note",
+  whatsapp: "note",
+  sms: "note",
+  email: "note",
+  in_person: "note",
+  note: "note",
+};
+
+/** Must match the OUTCOMES list in components/leads/LogContactModal.tsx. */
 const OUTCOMES = [
-  "Answered/Connected",
-  "No Answer",
+  "Connected (talked)",
+  "No answer",
+  "Switched off",
+  "Call back later",
   "Busy",
   "Wrong Number",
-  "Call Back Later",
   "Not Interested",
 ];
 
@@ -61,6 +95,20 @@ const PROSPECT_LABELS: Record<string, string> = {
   maybe: "Maybe",
   negative: "Negative",
   declined: "Declined",
+};
+
+/**
+ * Prospects-gated stage moves (enforced server-side as well as in the modal):
+ *   Positive -> Stay / In Contact / Hot Call / Schedule Visit
+ *   Maybe    -> Stay / In Contact
+ *   Negative -> Stay only (log only)
+ *   Declined -> Stay / Lost (Lost needs a lost reason)
+ */
+const MOVE_BY_PROSPECTS: Record<string, readonly string[]> = {
+  positive: ["stay", "in_contact", "hot_call", "visit_scheduled"],
+  maybe: ["stay", "in_contact"],
+  negative: ["stay"],
+  declined: ["stay", "rejected_lost"],
 };
 
 function isAdmin(session: SessionUser): boolean {
@@ -85,6 +133,14 @@ function combineDateTime(date: string, time: string): string | null {
   return d.toISOString();
 }
 
+/** Parse a datetime-local value ("2026-12-27T11:00") to an ISO string. */
+function parseDateTimeLocal(value: string): string | null {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
 /** Log a contact: insert the contact note, move the stage, set follow-up. */
 export async function logContact(
   _prevState: LeadDetailActionResult,
@@ -99,21 +155,39 @@ export async function logContact(
   const channel = String(formData.get("channel") ?? "").toLowerCase() as Channel;
   const outcome = String(formData.get("outcome") ?? "").trim();
   const summary = String(formData.get("summary") ?? "").trim();
+  const note = String(formData.get("note") ?? "").trim();
   const prospects = String(formData.get("prospects") ?? "").toLowerCase();
-  const stage = String(formData.get("stage") ?? "") as LeadStage;
-  const followupDate = String(formData.get("followup_date") ?? "");
-  const followupTime = String(formData.get("followup_time") ?? "");
+  const move = String(formData.get("move") ?? "stay").toLowerCase();
+  const lostReason = String(formData.get("lost_reason") ?? "").trim();
+  const duration = String(formData.get("duration") ?? "").trim();
+  const reminderOn = formData.get("reminder") === "on";
 
   if (!leadId) return { ok: false, error: "Lead is missing." };
   if (!CHANNELS.includes(channel)) return { ok: false, error: "Please select a channel." };
   if (!OUTCOMES.includes(outcome)) return { ok: false, error: "Please select an outcome." };
+  if (!note) return { ok: false, error: "Please write a note." };
   if (!PROSPECTS.includes(prospects as (typeof PROSPECTS)[number])) {
     return { ok: false, error: "Please select a prospect rating." };
   }
-  if (!VALID_STAGES.includes(stage)) {
-    return { ok: false, error: "Please select a stage to move to." };
+  const allowedMoves = MOVE_BY_PROSPECTS[prospects] ?? [];
+  if (!allowedMoves.includes(move)) {
+    return { ok: false, error: "That stage move is not available for this prospect rating." };
   }
-  const nextFollowupAt = combineDateTime(followupDate, followupTime);
+  if (move === "rejected_lost" && !LOST_REASONS.includes(lostReason)) {
+    return { ok: false, error: "Please select a lost reason." };
+  }
+  if (duration && !/^\d{1,3}$/.test(duration)) {
+    return { ok: false, error: "Duration must be a number of minutes." };
+  }
+
+  // Next follow-up: the modal posts one datetime-local value; fall back to
+  // the old separate date + time fields if it is missing.
+  const followupAtRaw = String(formData.get("followup_at") ?? "");
+  const followupDate = String(formData.get("followup_date") ?? "");
+  const followupTime = String(formData.get("followup_time") ?? "");
+  const nextFollowupAt = followupAtRaw
+    ? parseDateTimeLocal(followupAtRaw)
+    : combineDateTime(followupDate, followupTime);
   if (!nextFollowupAt) {
     return { ok: false, error: "Please set a valid next follow-up date and time." };
   }
@@ -133,18 +207,23 @@ export async function logContact(
   const oldStage = lead.stage as LeadStage;
   const channelLabel = CHANNEL_LABELS[channel];
 
-  // Kind workaround: only 'call' exists for channels; the rest are 'note'
-  // rows prefixed with the channel, e.g. "[WhatsApp] Prospects: Positive".
-  const kind = channel === "call" ? "call" : "note";
-  const body =
-    `[${channelLabel}] Prospects: ${PROSPECT_LABELS[prospects]}` +
-    (summary ? `\n${summary}` : "");
+  // One body string carries channel / prospects / note / summary /
+  // next follow-up / duration / reminder (no columns exist for them).
+  const body = buildContactBody({
+    channelLabel,
+    prospectsLabel: PROSPECT_LABELS[prospects],
+    note,
+    summary,
+    nextFollowupLabel: formatDateTimeNoComma(nextFollowupAt),
+    durationMinutes: duration,
+    reminderOn,
+  });
 
   const { error: noteError } = await supabase.from("lead_notes").insert({
     lead_id: leadId,
     author_id: session.authId,
     author_name: authorName,
-    kind,
+    kind: CHANNEL_KIND[channel],
     body,
     outcome,
   });
@@ -152,29 +231,50 @@ export async function logContact(
     return { ok: false, error: "Contact could not be saved: " + noteError.message };
   }
 
-  // Move the stage, stamp last contact + next follow-up.
+  // Move the stage (unless "Stay · log"), stamp last contact + next follow-up.
+  const updates: {
+    stage?: LeadStage;
+    last_contact_at: string;
+    next_followup_at: string;
+    lost_reason?: string | null;
+    updated_at: string;
+  } = {
+    last_contact_at: new Date().toISOString(),
+    next_followup_at: nextFollowupAt,
+    updated_at: new Date().toISOString(),
+  };
+  let newStage: LeadStage | null = null;
+  if (move === "rejected_lost") {
+    newStage = "rejected_lost";
+    updates.stage = "rejected_lost";
+    updates.lost_reason = lostReason;
+  } else if (move !== "stay") {
+    newStage = move as LeadStage;
+    updates.stage = move as LeadStage;
+    updates.lost_reason = null;
+  }
+  // "Stay · log" leaves stage and lost_reason untouched.
+
   const { error: leadError } = await supabase
     .from("leads")
-    .update({
-      stage,
-      last_contact_at: new Date().toISOString(),
-      next_followup_at: nextFollowupAt,
-      lost_reason: stage === "rejected_lost" ? lead.lost_reason ?? null : null,
-      updated_at: new Date().toISOString(),
-    })
+    .update(updates)
     .eq("id", leadId);
   if (leadError) {
     return { ok: false, error: "Lead could not be updated: " + leadError.message };
   }
 
   // Record the stage change so the Activity timeline shows it.
-  if (stage !== oldStage) {
+  if (newStage !== null && newStage !== oldStage) {
+    const stageNote =
+      newStage === "rejected_lost"
+        ? `Stage changed from ${STAGE_EN_LABELS[oldStage] ?? oldStage} to Lost (reason: ${lostReason})`
+        : `Stage changed from ${STAGE_EN_LABELS[oldStage] ?? oldStage} to ${STAGE_EN_LABELS[newStage]}`;
     await supabase.from("lead_notes").insert({
       lead_id: leadId,
       author_id: session.authId,
       author_name: authorName,
       kind: "system",
-      body: `Stage changed from ${STAGE_EN_LABELS[oldStage] ?? oldStage} to ${STAGE_EN_LABELS[stage]}`,
+      body: stageNote,
       outcome: "",
     });
   }
@@ -183,6 +283,72 @@ export async function logContact(
   revalidatePath("/leads");
   revalidatePath("/desk");
   return { ok: true };
+}
+
+export interface LogContactHistoryRow {
+  id: string;
+  kind: string;
+  body: string;
+  outcome: string;
+  authorName: string;
+  createdAt: string;
+}
+
+export interface LogContactContext {
+  stage: string;
+  createdAt: string;
+  lastContactAt: string | null;
+  contactCount: number;
+  contacts: LogContactHistoryRow[];
+}
+
+/**
+ * Context for the Log Contact modal header and Previous Contacts list:
+ * current stage, lead age, last contact, and the contact-log rows
+ * (kind 'call' or a channel-prefixed 'note'; system / follow-up / visit
+ * rows and plain notes are not contacts).
+ */
+export async function getLogContactContext(
+  leadId: string
+): Promise<{ ok: boolean; error?: string; context?: LogContactContext }> {
+  await requireUser();
+  if (!leadId) return { ok: false, error: "Lead is missing." };
+
+  const supabase = await createServerSupabase();
+  const { data: lead } = await supabase
+    .from("leads")
+    .select("id, stage, created_at, last_contact_at")
+    .eq("id", leadId)
+    .single();
+  if (!lead) return { ok: false, error: "Lead not found." };
+
+  const { data: notes } = await supabase
+    .from("lead_notes")
+    .select("id, kind, body, outcome, author_name, created_at")
+    .eq("lead_id", leadId)
+    .order("created_at", { ascending: false })
+    .limit(200);
+  const contacts: LogContactHistoryRow[] = (notes ?? [])
+    .filter((n) => isContactLogRow(n.kind, n.body))
+    .map((n) => ({
+      id: n.id,
+      kind: n.kind,
+      body: n.body,
+      outcome: n.outcome ?? "",
+      authorName: n.author_name ?? "",
+      createdAt: n.created_at,
+    }));
+
+  return {
+    ok: true,
+    context: {
+      stage: lead.stage,
+      createdAt: lead.created_at,
+      lastContactAt: lead.last_contact_at,
+      contactCount: contacts.length,
+      contacts,
+    },
+  };
 }
 
 /** Change stage from the Action dropdown (no contact log). */
