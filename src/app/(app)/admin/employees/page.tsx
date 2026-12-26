@@ -74,6 +74,7 @@ export default async function AdminEmployeesPage() {
             <table className="w-full text-left">
               <thead>
                 <tr className="text-slate-500 border-b border-slate-200 bg-slate-50">
+                  <th className="py-2.5 px-3 font-semibold">Employee ID</th>
                   <th className="py-2.5 px-3 font-semibold">Name</th>
                   <th className="py-2.5 px-3 font-semibold">Email</th>
                   <th className="py-2.5 px-3 font-semibold">Designation / Department</th>
@@ -94,10 +95,15 @@ export default async function AdminEmployeesPage() {
                     : (ROLE_LABELS[builtinKey] ?? builtinKey);
                   const currentValue = custom ? custom.id : builtinKey;
                   const approved = row.approved === true;
+                  const employeeCode = (row as { employee_code?: string | null })
+                    .employee_code ?? null;
                   const designation = String(row.designation ?? "").trim();
                   const department = String(row.department ?? "").trim();
                   return (
                     <tr key={id} className="border-b border-slate-100 last:border-0">
+                      <td className="py-2.5 px-3 font-semibold text-slate-900">
+                        {employeeCode || "—"}
+                      </td>
                       <td className="py-2.5 px-3 font-semibold text-slate-900">
                         {String(row.full_name ?? "—")}
                         {id === session.authId && (
