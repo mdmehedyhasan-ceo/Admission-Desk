@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite } from "@/lib/auth";
+import { canAdmit } from "@/lib/can-admit";
 import { Card, Badge, EmptyState } from "@/components/ui";
 import { SOURCE_LABELS } from "@/lib/constants";
 import { STAGE_EN_LABELS } from "./stage-labels";
@@ -34,6 +35,7 @@ const ROLE_LABELS: Record<string, string> = {
   super_admin: "Super Admin",
   coordinator: "Admission Coordinator",
   officer: "Admission Officer",
+  counselor: "Education Counselor",
   viewer: "Viewer",
 };
 
@@ -159,7 +161,20 @@ export default async function LeadDetailPage({
   const session = await requireUser();
   const { id } = await params;
   const sp = await searchParams;
-  const tab = sp.tab ?? "profile";
+  const role = session.profile?.role ?? "viewer";
+  /* Counselor deep dive (2026-12-26, §3.6 / §5): a counselor's lead page
+     shows only Profile, Activity, Email History, Consent History — the
+     Notes and SMS History tabs in the supervisor's screenshots are not
+     present for that role. Gate the tab list (buttons AND content) by
+     the logged-in user's role; all other roles see all six tabs. */
+  const isCounselor = role === "counselor";
+  const visibleTabs = isCounselor
+    ? TABS.filter((t) => t.key !== "notes" && t.key !== "sms")
+    : TABS;
+  const requestedTab = sp.tab ?? "profile";
+  const tab = visibleTabs.some((t) => t.key === requestedTab)
+    ? requestedTab
+    : "profile";
   const supabase = await createServerSupabase();
 
   const { data: lead } = await supabase.from("leads").select("*").eq("id", id).single();
@@ -187,7 +202,6 @@ export default async function LeadDetailPage({
     .order("full_name");
 
   const allNotes = notes ?? [];
-  const role = session.profile?.role ?? "viewer";
   const writable = canWrite(session);
   const isAdmin = role === "super_admin" || role === "coordinator";
   const canSeeNotes = isAdmin;
@@ -246,9 +260,10 @@ export default async function LeadDetailPage({
         </p>
       </div>
 
-      {/* Tabs */}
+      {/* Tabs — counselors see only Profile, Activity, Email History,
+          Consent History (Notes + SMS History are hidden for them). */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap overflow-x-auto">
-        {TABS.map((t) => {
+        {visibleTabs.map((t) => {
           const active = tab === t.key;
           return (
             <Link
@@ -282,7 +297,10 @@ export default async function LeadDetailPage({
         leadStage={lead.stage as LeadStage}
         writable={writable}
         isAdmin={isAdmin}
-        officers={(officers ?? []).map((o) => ({ id: o.id, full_name: o.full_name }))}
+        isPositive={latestProspect === "positive"}
+        canAdmit={canAdmit(session)}
+        viewerRole={role}
+        officers={(officers ?? []).map((o) => ({ id: o.id, full_name: o.full_name, role: o.role }))}
       />
 
       {tab === "profile" && (

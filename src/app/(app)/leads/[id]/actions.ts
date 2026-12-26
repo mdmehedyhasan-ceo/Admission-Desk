@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite, type SessionUser } from "@/lib/auth";
+import { canAdmit } from "@/lib/can-admit";
 import { LOST_REASONS } from "@/lib/constants";
 import type { LeadStage } from "@/lib/types";
 import { STAGE_EN_LABELS } from "./stage-labels";
@@ -34,7 +35,16 @@ import {
  *     (Reschedule), bypassing the prospects-gated moves. Reschedule creates
  *     a real visits row; Admit records the admission policy in the body
  *     (there is no admission-policy column — see
- *     supabase/migrations/20261226-admission-journey-parity.sql, NOT applied).
+ *     supabase/migrations/20261226-admission-journey-parity.sql, NOT applied)
+ *     AND creates a real admissions row (admitted_by + source +
+ *     admission policy) — see the Admit block in logContact and the
+ *     proposal migration supabase/migrations/20261226-on-campus-admit.sql
+ *     (NOT applied). Admitting is a FRONT-DESK power: any officer on
+ *     campus may admit ANY lead, even one never handed over to them; the
+ *     owner-only check (canActOnLead) is skipped only for move "admitted".
+ *     The Action-menu "Change Stage" path may NOT admit: it offers no
+ *     admission-policy choice, so changeStageDetail rejects stage
+ *     "admitted" and the dropdown no longer lists it.
  */
 
 export interface LeadDetailActionResult {
@@ -87,30 +97,35 @@ const CHANNEL_KIND: Record<Channel, "call" | "note"> = {
 };
 
 /**
- * Outcomes — exactly the seven in DataBrandix screenshot 3, in that order.
- * "Sudden Walk-in Visit" is only valid with Channel = Physical Visit (the
+ * Outcomes — the seven in DataBrandix screenshot 3, plus the two from
+ * the Education Counselor deep dive (2026-12-26, §3.3): "One-to-one
+ * session (met in person)" (Physical Visit only) and "No WhatsApp on
+ * this number" (WhatsApp Call / WhatsApp Message only). "Sudden
+ * Walk-in Visit" is only valid with Channel = Physical Visit (the
  * modal disables it otherwise and the server rejects it otherwise).
- *
- * Legacy outcomes REMOVED 2026-12-26 ("Call back later", "Not Interested"):
- * the deep-dive spec lists no per-channel outcome values at all, and
- * neither appears as a DataBrandix contact outcome anywhere in it —
- * "Not interested" exists only as a Lost Reason (spec §7 / LOST_REASONS),
- * and "Call back later" only in this CRM's own My Calls filter for legacy
- * rows. Disinterest is covered by Prospects = Declined. Rows already
- * stored with those outcomes keep matching in My Calls / the timeline /
- * Bad Contacts (all match case-insensitively on the stored string).
  * "Wrong number" uses the screenshot's lowercase-n casing; Bad Contacts
  * matching is case-insensitive so old "Wrong Number" rows still match.
  */
 const OUTCOMES = [
   "Connected (talked)",
   "Sudden Walk-in Visit",
+  "One-to-one session (met in person)",
   "No answer",
   "Wrong number",
   "Switched off",
   "Unreachable",
   "Busy",
+  "No WhatsApp on this number",
 ];
+
+/* Legacy outcomes REMOVED 2026-12-26 ("Call back later", "Not Interested"):
+ * neither appears as a DataBrandix contact outcome anywhere in the
+ * deep-dive specs — "Not interested" exists only as a Lost Reason
+ * (LOST_REASONS), and "Call back later" only in this CRM's own My Calls
+ * filter for legacy rows. Disinterest is covered by Prospects =
+ * Declined. Rows already stored with those outcomes keep matching in
+ * My Calls / the timeline / Bad Contacts (all match case-insensitively
+ * on the stored string). */
 
 /**
  * Admission policies for Physical Visit → Admit (screenshot 4).
@@ -145,6 +160,69 @@ const MOVE_BY_PROSPECTS: Record<string, readonly string[]> = {
   declined: ["stay", "rejected_lost"],
 };
 
+/** "Info Sent Items" pills in the Log Contact More details section
+ *  (deep dive §3.3). The server keeps only these values. */
+const INFO_SENT_ITEMS = [
+  "Admission Form",
+  "Brochure",
+  "Class Schedule",
+  "Eligibility Info",
+  "Fee Structure",
+  "Scholarship Info",
+] as const;
+
+/**
+ * Academic & Results completeness (deep dive §3.3 / §3.5): Log Contact
+ * — and admission — cannot be saved while Program level, Interested
+ * program or Qualification type is missing. program_level and program
+ * are live columns on leads; qualification_type is NOT — it only exists
+ * in the proposal migration supabase/migrations/20261226-add-lead-
+ * parity.sql (NOT applied). Until that migration is applied the column
+ * cannot be read, so it is reported as a gap
+ * (qualificationTypeColumnMissing) instead of blocking every save:
+ * blocking on a field nobody can fill would make Log Contact unusable.
+ * Once the migration is applied the same check starts enforcing it.
+ */
+export interface AcademicStatus {
+  complete: boolean;
+  missing: string[];
+  qualificationTypeColumnMissing: boolean;
+}
+
+async function getAcademicStatus(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  leadId: string
+): Promise<AcademicStatus> {
+  const { data: lead } = await supabase
+    .from("leads")
+    .select("program_level, program")
+    .eq("id", leadId)
+    .single();
+  const missing: string[] = [];
+  if (!lead?.program_level?.trim()) missing.push("Program level");
+  if (!lead?.program?.trim()) missing.push("Interested program");
+  // Best-effort probe: selecting a column that does not exist yet fails
+  // (PGRST204 / 42703) — that means the migration has not been applied.
+  let qualificationTypeColumnMissing = false;
+  const { data: qual, error: qualError } = await supabase
+    .from("leads")
+    .select("qualification_type")
+    .eq("id", leadId)
+    .single();
+  if (qualError) {
+    qualificationTypeColumnMissing = true;
+  } else if (
+    !String((qual as { qualification_type?: string | null } | null)?.qualification_type ?? "").trim()
+  ) {
+    missing.push("Qualification type");
+  }
+  return { complete: missing.length === 0, missing, qualificationTypeColumnMissing };
+}
+
+function academicIncompleteError(missing: string[]): string {
+  return `Academic & Results incomplete — Log Contact cannot be saved until it is complete. Missing: ${missing.join(", ")}.`;
+}
+
 function isAdmin(session: SessionUser): boolean {
   const role = session.profile?.role;
   return role === "super_admin" || role === "coordinator";
@@ -159,6 +237,16 @@ async function canActOnLead(
   if (isAdmin(session)) return true;
   return lead.owner_id === null || lead.owner_id === session.authId;
 }
+
+/**
+ * Admitting is a FRONT-DESK power, not an ownership power: any officer
+ * working on campus may admit ANY lead — including one never handed over
+ * to them (e.g. a walk-in student at the front desk). Viewers stay
+ * read-only (canWrite). Ownership is still enforced for every other
+ * action via canActOnLead; only move "admitted" uses this check.
+ * The rule itself lives in @/lib/can-admit: counselors cannot admit
+ * (deep dive §3.5 — the admit page 403s for that role).
+ */
 
 function combineDateTime(date: string, time: string): string | null {
   if (!date || !time) return null;
@@ -200,12 +288,46 @@ export async function logContact(
   const visitDate = String(formData.get("visit_date") ?? "");
   const visitTime = String(formData.get("visit_time") ?? "");
   const visitCampus = String(formData.get("visit_campus") ?? "").toLowerCase();
+  // Connected-call fields (Phone / WhatsApp Call + Connected only).
+  const whoCalled = String(formData.get("who_called") ?? "").trim();
+  const talkMinutesRaw = String(formData.get("talk_minutes") ?? "").trim();
+  const talkSecondsRaw = String(formData.get("talk_seconds") ?? "").trim();
+  // More details — Student Communication.
+  const infoSentViaParts: string[] = [];
+  if (formData.get("info_via_whatsapp") === "on") infoSentViaParts.push("WhatsApp");
+  if (formData.get("info_via_email") === "on") infoSentViaParts.push("Email");
+  const infoSentVia = infoSentViaParts.join(", ");
+  const infoSentItems = String(formData.get("info_sent_items") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => (INFO_SENT_ITEMS as readonly string[]).includes(s))
+    .join(", ");
+  // Schedule Visit handover fields (amber Move box — see below).
+  const handoverOfficerId = String(formData.get("handover_officer_id") ?? "");
+  const handoverNote = String(formData.get("handover_note") ?? "").trim();
 
   if (!leadId) return { ok: false, error: "Lead is missing." };
   if (!CHANNELS.includes(channel)) return { ok: false, error: "Please select a channel." };
   if (!OUTCOMES.includes(outcome)) return { ok: false, error: "Please select an outcome." };
   if (outcome === "Sudden Walk-in Visit" && channel !== "physical_visit") {
     return { ok: false, error: "Sudden Walk-in Visit is only available for a Physical Visit." };
+  }
+  // Role-dependent channels / outcomes (deep dive §3.3): counselors have
+  // no Physical Visit channel; One-to-one session needs Physical Visit;
+  // No WhatsApp needs a WhatsApp channel.
+  const isCounselor = session.profile?.role === "counselor";
+  if (isCounselor && channel === "physical_visit") {
+    return { ok: false, error: "Education Counselors cannot log a Physical Visit." };
+  }
+  if (outcome === "One-to-one session (met in person)" && channel !== "physical_visit") {
+    return { ok: false, error: "One-to-one session (met in person) is only available for a Physical Visit." };
+  }
+  if (
+    outcome === "No WhatsApp on this number" &&
+    channel !== "whatsapp_call" &&
+    channel !== "whatsapp_message"
+  ) {
+    return { ok: false, error: "No WhatsApp on this number is only available for a WhatsApp Call or WhatsApp Message." };
   }
   if (!note) return { ok: false, error: "Please write a note." };
   if (!PROSPECTS.includes(prospects as (typeof PROSPECTS)[number])) {
@@ -236,6 +358,37 @@ export async function logContact(
       return { ok: false, error: "Please set a valid visit date and time." };
     }
   }
+  // Connected calls (Phone / WhatsApp Call + Connected) need Who called
+  // and a Talk time of at most 3 hours (deep dive §3.3).
+  const isConnectedCall =
+    (channel === "phone_call" || channel === "whatsapp_call") && outcome === "Connected (talked)";
+  let talkTimeLabel = "";
+  if (isConnectedCall) {
+    if (whoCalled !== "Outbound" && whoCalled !== "Inbound") {
+      return { ok: false, error: "Please select who called (Outbound or Inbound)." };
+    }
+    const talkMinutes = /^\d{1,3}$/.test(talkMinutesRaw) ? parseInt(talkMinutesRaw, 10) : NaN;
+    const talkSeconds = /^\d{1,2}$/.test(talkSecondsRaw) ? parseInt(talkSecondsRaw, 10) : NaN;
+    if (Number.isNaN(talkMinutes) || Number.isNaN(talkSeconds)) {
+      return { ok: false, error: "Please enter the talk time in minutes and seconds." };
+    }
+    if (talkSeconds > 59) {
+      return { ok: false, error: "Seconds must be between 0 and 59." };
+    }
+    const totalTalkSeconds = talkMinutes * 60 + talkSeconds;
+    if (totalTalkSeconds <= 0) {
+      return { ok: false, error: "Talk time must be more than 0." };
+    }
+    if (totalTalkSeconds > 3 * 3600) {
+      return { ok: false, error: "Talk time cannot be more than 3 hours." };
+    }
+    talkTimeLabel =
+      talkMinutes > 0 && talkSeconds > 0
+        ? `${talkMinutes}m ${talkSeconds}s`
+        : talkMinutes > 0
+          ? `${talkMinutes}m`
+          : `${talkSeconds}s`;
+  }
   if (duration && !/^\d{1,3}$/.test(duration)) {
     return { ok: false, error: "Duration must be a number of minutes." };
   }
@@ -255,12 +408,63 @@ export async function logContact(
   const supabase = await createServerSupabase();
   const { data: lead } = await supabase
     .from("leads")
-    .select("id, name, stage, owner_id, owner_name, lost_reason")
+    .select("id, name, stage, owner_id, owner_name, lost_reason, program, source")
     .eq("id", leadId)
     .single();
   if (!lead) return { ok: false, error: "Lead not found." };
-  if (!(await canActOnLead(session, lead))) {
-    return { ok: false, error: "You can only log contacts on your own leads." };
+  // Admit is a front-desk power: any officer on campus may admit any lead,
+  // even one never handed over to them. Every other move keeps the
+  // owner-only rule.
+  const isAdmit = move === "admitted";
+  if (isAdmit ? !canAdmit(session) : !(await canActOnLead(session, lead))) {
+    return {
+      ok: false,
+      error: isAdmit
+        ? isCounselor
+          ? "Education Counselors cannot admit students — admission is an Admission Officer permission."
+          : "Viewers are read-only and cannot admit students."
+        : "You can only log contacts on your own leads.",
+    };
+  }
+
+  // Academic gating (deep dive §3.3 / §3.5): Log Contact — including the
+  // Admit path — cannot be saved while Academic & Results is incomplete.
+  const academic = await getAcademicStatus(supabase, leadId);
+  if (!academic.complete) {
+    return { ok: false, error: academicIncompleteError(academic.missing) };
+  }
+
+  // Schedule Visit handover (deep dive §3.4): the amber Move box is the
+  // ONLY handover path. Validate the visit + officer + note up front,
+  // before the contact is saved, so a bad handover cannot leave a
+  // half-saved contact behind. The visit row and the handovers row are
+  // created after the contact insert below.
+  const isHandoverVisit = move === "visit_scheduled" && !isVisitFlow;
+  let handoverAt: string | null = null;
+  let handoverOfficer: { id: string; full_name: string } | null = null;
+  if (isHandoverVisit) {
+    if (!CAMPUSES.includes(visitCampus as (typeof CAMPUSES)[number])) {
+      return { ok: false, error: "Please select a campus for the visit." };
+    }
+    handoverAt = combineDateTime(visitDate, visitTime);
+    if (!handoverAt) {
+      return { ok: false, error: "Please set a valid visit date and time." };
+    }
+    if (!handoverOfficerId) {
+      return { ok: false, error: "Please select an Admission Officer to hand the lead over to." };
+    }
+    if (!handoverNote) {
+      return { ok: false, error: "Please write a note for the Admission Officer." };
+    }
+    const { data: officerRow } = await supabase
+      .from("profiles_public")
+      .select("id, full_name, role")
+      .eq("id", handoverOfficerId)
+      .single();
+    if (!officerRow || officerRow.role !== "officer") {
+      return { ok: false, error: "Please select an Admission Officer." };
+    }
+    handoverOfficer = { id: officerRow.id, full_name: officerRow.full_name };
   }
 
   const authorName = session.profile?.full_name ?? "";
@@ -279,6 +483,10 @@ export async function logContact(
     nextFollowupLabel: formatDateTimeNoComma(nextFollowupAt),
     durationMinutes: duration,
     reminderOn,
+    whoCalled: isConnectedCall ? whoCalled : undefined,
+    talkTime: isConnectedCall ? talkTimeLabel : undefined,
+    infoSentVia: infoSentVia || undefined,
+    infoSentItems: infoSentItems || undefined,
     admissionPolicy: move === "admitted" ? admissionPolicy : undefined,
     visitScheduled: move === "visit_scheduled",
   });
@@ -343,6 +551,79 @@ export async function logContact(
     });
   }
 
+  if (isAdmit) {
+    // Admitting creates a REAL admissions row. Before this change the lead
+    // only moved to stage "admitted" and never appeared on the Admitted
+    // Students page, which reads the admissions table. followup_by is the
+    // admitting officer, so the row shows in their own admissions list
+    // (officers see only rows they followed up). The fee keeps the table
+    // default (12500) — the admission policy is not a fee, and no
+    // policy-to-fee mapping exists. type follows the lead's own source:
+    // a referred lead is a referral admission, anything else is fresh.
+    const { data: existingAdmission } = await supabase
+      .from("admissions")
+      .select("id")
+      .eq("lead_id", leadId)
+      .limit(1)
+      .maybeSingle();
+    if (!existingAdmission) {
+      // Handover or walk-in? A handover row for this lead addressed to the
+      // admitting officer means the lead reached them through a handover;
+      // anything else is a front-desk walk-in (on campus). Read-only on
+      // the handovers table — the handover flow itself is untouched.
+      const { data: handoverRow } = await supabase
+        .from("handovers")
+        .select("id")
+        .eq("lead_id", leadId)
+        .eq("to_officer_id", session.authId)
+        .limit(1)
+        .maybeSingle();
+      const admissionSource: "handover" | "walk_in" = handoverRow ? "handover" : "walk_in";
+      const { data: inserted, error: admissionError } = await supabase
+        .from("admissions")
+        .insert({
+          lead_id: leadId,
+          student_name: lead.name ?? "",
+          program: lead.program ?? "",
+          type: lead.source === "referral" ? "referral" : "fresh",
+          admitted_on: todayISO(),
+          followup_by: authorName,
+        })
+        .select("id")
+        .single();
+      if (admissionError || !inserted) {
+        return {
+          ok: false,
+          error:
+            "Lead admitted but the admission record could not be created: " +
+            (admissionError?.message ?? "unknown error"),
+        };
+      }
+      // admitted_by / source / admission_policy live in columns proposed
+      // in supabase/migrations/20261226-on-campus-admit.sql (NOT applied
+      // yet). Until the migration is applied this update fails silently
+      // and the same facts are recorded in the system note below, so the
+      // record is never lost; once applied, the update starts persisting.
+      await supabase
+        .from("admissions")
+        .update({
+          admitted_by: session.authId,
+          admitted_by_name: authorName,
+          source: admissionSource,
+          admission_policy: admissionPolicy,
+        })
+        .eq("id", inserted.id);
+      await supabase.from("lead_notes").insert({
+        lead_id: leadId,
+        author_id: session.authId,
+        author_name: authorName,
+        kind: "system",
+        body: `Admitted by ${authorName} via ${admissionSource === "handover" ? "handover" : "walk-in (on campus)"} under ${admissionPolicy}.`,
+        outcome: "",
+      });
+    }
+  }
+
   if (isVisitFlow) {
     // The student is here now — today's visit counts as arrived. Mark any
     // upcoming visit scheduled for today as visited (best effort; nothing
@@ -391,10 +672,118 @@ export async function logContact(
     });
   }
 
+  if (isHandoverVisit && handoverAt && handoverOfficer) {
+    // Schedule Visit IS the handover (deep dive §3.4). The handover
+    // row, owner transfer and timeline note below mirror createHandover
+    // in app/(app)/handovers/actions.ts — same table, same columns,
+    // same try-full-then-fallback insert — instead of calling that
+    // server action: importing a server action into this "use server"
+    // file breaks the production build ("use server" files may only
+    // export async functions; the cross-import turns the handovers
+    // module's exports into reference objects when /handovers page
+    // data is collected). The Positive gate is satisfied by
+    // construction: Schedule Visit is only open for Positive prospects,
+    // and the contact just saved carries this save's prospect rating.
+    // (Reschedule above is NOT a handover: it keeps the current owner.)
+    if (prospects !== "positive") {
+      return { ok: false, error: "Only Positive leads can be handed over — log a Positive contact first." };
+    }
+    if (lead.owner_id === handoverOfficer.id) {
+      return { ok: false, error: "That officer already owns this lead." };
+    }
+    const handoverReason = "Wants to visit campus";
+    const timelineBody =
+      `Lead handed over from ${lead.owner_name || authorName || "Unassigned"} to ${handoverOfficer.full_name} (reason: ${handoverReason}).` +
+      (handoverNote ? ` Note: ${handoverNote}` : "");
+    // Try with the proposal-migration columns first; fall back to the
+    // columns that exist today when they are missing (same as
+    // createHandover). The reason + note always land in the timeline
+    // note above, so they are never lost either way.
+    const { error: handoverError } = await supabase.from("handovers").insert({
+      lead_id: leadId,
+      lead_name: lead.name ?? "",
+      program: lead.program ?? "",
+      from_officer: authorName,
+      from_officer_id: session.authId,
+      to_officer_id: handoverOfficer.id,
+      to_officer_name: handoverOfficer.full_name,
+      status: "to_call",
+      reason: handoverReason,
+      note: handoverNote,
+    });
+    if (handoverError) {
+      const missingColumn =
+        handoverError.code === "PGRST204" ||
+        handoverError.code === "42703" ||
+        /reason|note|from_officer_id/.test(handoverError.message ?? "");
+      if (!missingColumn) {
+        return { ok: false, error: "Contact saved but the handover failed: " + handoverError.message };
+      }
+      const { error: retryError } = await supabase.from("handovers").insert({
+        lead_id: leadId,
+        lead_name: lead.name ?? "",
+        program: lead.program ?? "",
+        from_officer: authorName,
+        to_officer_id: handoverOfficer.id,
+        to_officer_name: handoverOfficer.full_name,
+        status: "to_call",
+      });
+      if (retryError) {
+        return { ok: false, error: "Contact saved but the handover failed: " + retryError.message };
+      }
+    }
+    const { error: ownerError } = await supabase
+      .from("leads")
+      .update({
+        owner_id: handoverOfficer.id,
+        owner_name: handoverOfficer.full_name,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", leadId);
+    if (ownerError) {
+      return { ok: false, error: "Handover saved but the lead owner could not be changed: " + ownerError.message };
+    }
+    await supabase.from("lead_notes").insert({
+      lead_id: leadId,
+      author_id: session.authId,
+      author_name: authorName,
+      kind: "system",
+      body: timelineBody,
+      outcome: "",
+    });
+    const { error: handoverVisitError } = await supabase.from("visits").insert({
+      lead_id: leadId,
+      lead_name: lead.name ?? "",
+      campus: visitCampus,
+      scheduled_for: handoverAt,
+      status: "upcoming",
+      assigned_officer_id: handoverOfficer.id,
+      assigned_officer_name: handoverOfficer.full_name,
+      followup_responsible: handoverOfficer.full_name,
+      notes: handoverNote,
+    });
+    if (handoverVisitError) {
+      return {
+        ok: false,
+        error: "Contact saved and handed over but the visit could not be created: " + handoverVisitError.message,
+      };
+    }
+    await supabase.from("lead_notes").insert({
+      lead_id: leadId,
+      author_id: session.authId,
+      author_name: authorName,
+      kind: "visit",
+      body: `Visit scheduled for ${visitDate} ${visitTime} at ${visitCampus} with ${handoverOfficer.full_name}.`,
+      outcome: "",
+    });
+  }
+
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
   revalidatePath("/desk");
   revalidatePath("/visits");
+  revalidatePath("/admissions");
+  revalidatePath("/handovers");
   return { ok: true };
 }
 
@@ -418,6 +807,15 @@ export interface LogContactContext {
   lastContactAt: string | null;
   contactCount: number;
   contacts: LogContactHistoryRow[];
+  /** Academic & Results completeness (deep dive §3.3): Log Contact
+   *  cannot be saved while incomplete. */
+  academicComplete: boolean;
+  /** Labels of the missing fields, e.g. ["Interested program"]. */
+  missingAcademicFields: string[];
+  /** True when leads.qualification_type has no live column yet (see
+   *  getAcademicStatus) — it cannot be completed until the pending
+   *  migration is applied, so it is not counted in missingAcademicFields. */
+  qualificationTypeColumnMissing: boolean;
 }
 
 /**
@@ -457,6 +855,8 @@ export async function getLogContactContext(
       createdAt: n.created_at,
     }));
 
+  const academic = await getAcademicStatus(supabase, leadId);
+
   return {
     ok: true,
     context: {
@@ -465,6 +865,9 @@ export async function getLogContactContext(
       lastContactAt: lead.last_contact_at,
       contactCount: contacts.length,
       contacts,
+      academicComplete: academic.complete,
+      missingAcademicFields: academic.missing,
+      qualificationTypeColumnMissing: academic.qualificationTypeColumnMissing,
     },
   };
 }
@@ -544,7 +947,11 @@ export async function updateAdmissionJourney(
   return { ok: true, warning };
 }
 
-/** Change stage from the Action dropdown (no contact log). */
+/** Change stage from the Action dropdown (no contact log).
+ * Admitting is NOT available here: this path offers no admission-policy
+ * choice, so stage "admitted" is rejected — admit only via Log Contact →
+ * Physical Visit → Sudden Walk-in Visit → Admit, which requires a policy.
+ */
 export async function changeStageDetail(
   _prevState: LeadDetailActionResult,
   formData: FormData
@@ -557,6 +964,13 @@ export async function changeStageDetail(
   const stage = String(formData.get("stage") ?? "") as LeadStage;
   if (!leadId) return { ok: false, error: "Lead is missing." };
   if (!VALID_STAGES.includes(stage)) return { ok: false, error: "Please select a valid stage." };
+  if (stage === "admitted") {
+    return {
+      ok: false,
+      error:
+        "To admit a student, use Log Contact → Physical Visit → Sudden Walk-in Visit → Admit and select an admission policy.",
+    };
+  }
 
   const supabase = await createServerSupabase();
   const { data: lead } = await supabase

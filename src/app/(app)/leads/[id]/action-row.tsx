@@ -113,6 +113,8 @@ export function LeadDetailActionRow({
   leadStage,
   writable,
   isAdmin,
+  canAdmit = true,
+  viewerRole,
   officers,
 }: {
   leadId: string;
@@ -120,6 +122,17 @@ export function LeadDetailActionRow({
   leadStage: LeadStage;
   writable: boolean;
   isAdmin: boolean;
+  /** Accepted for the page's call-site but no longer used here:
+   *  handover is only via Log Contact → Schedule Visit (deep dive §3.4),
+   *  so no standalone handover button or Positive gate lives on this row. */
+  isPositive: boolean;
+  /** Counselors cannot admit (deep dive §3.5) — the Log Contact modal
+      hides its Admit option when this is false. Defaults to true so
+      older call sites keep working. */
+  canAdmit?: boolean;
+  /** Role of the current user, passed through to the Log Contact modal
+   *  for its role-dependent channels / outcomes (deep dive §3.3). */
+  viewerRole?: string;
   officers: OfficerOption[];
 }) {
   const router = useRouter();
@@ -402,6 +415,9 @@ export function LeadDetailActionRow({
         leadName={leadName}
         open={modalOpen}
         presetChannel={modalChannel}
+        officers={officers}
+        canAdmit={canAdmit}
+        viewerRole={viewerRole}
         onClose={() => setModalOpen(false)}
       />
     </>

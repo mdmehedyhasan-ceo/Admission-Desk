@@ -1,4 +1,4 @@
-export type Role = "super_admin" | "coordinator" | "officer" | "viewer";
+export type Role = "super_admin" | "coordinator" | "officer" | "counselor" | "viewer";
 
 export type LeadStage =
   | "new_lead"
@@ -105,6 +105,16 @@ export interface Admission {
   admitted_on: string;
   followup_by: string;
   created_at: string;
+  // On-campus admit (proposal migration 20261226-on-campus-admit.sql, NOT
+  // applied yet): who admitted the student, whether the admission came via
+  // a handover or a walk-in at the front desk, and which admission policy
+  // was chosen. Optional so rows pre-dating the migration still type-check;
+  // the same facts are also recorded in a lead_notes system note at admit
+  // time, so nothing is lost before the migration lands.
+  admitted_by?: string | null;
+  admitted_by_name?: string | null;
+  source?: "handover" | "walk_in" | null;
+  admission_policy?: string | null;
 }
 
 export interface Handover {
@@ -113,11 +123,23 @@ export interface Handover {
   lead_name: string;
   program: string;
   from_officer: string;
+  /* Only stored after the proposal migration
+     supabase/migrations/20261226-handovers-parity.sql is applied. */
+  from_officer_id?: string | null;
+  reason?: string | null;
+  note?: string | null;
   to_officer_id: string | null;
   to_officer_name: string;
-  status: "to_call" | "done";
+  /* 'handed_back' only exists after the same proposal migration. */
+  status: "to_call" | "done" | "handed_back";
   handed_at: string;
   created_at: string;
+  /* Why the lead came back — only stored after the proposal migration
+     supabase/migrations/20261226-handed-back-parity.sql is applied.
+     Until then the reason lives in the hand-back system note on the
+     lead's timeline (see handBackHandover in handovers/actions.ts). */
+  returned_reason?: string | null;
+  returned_at?: string | null;
 }
 
 export interface Referrer {

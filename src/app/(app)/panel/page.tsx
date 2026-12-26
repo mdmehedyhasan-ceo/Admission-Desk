@@ -72,6 +72,7 @@ export default async function PanelPage() {
                     <select name="role" defaultValue={u.role} className="rounded-xl border border-slate-300 px-2 py-2 bg-white text-sm">
                       <option value="coordinator">Coordinator</option>
                       <option value="officer">Admission Officer</option>
+                      <option value="counselor">Education Counselor (Telecommunication Officer)</option>
                       <option value="viewer">Viewer</option>
                     </select>
                     <button type="submit" className="bg-white border border-slate-300 font-semibold rounded-xl px-3 py-2 text-sm">

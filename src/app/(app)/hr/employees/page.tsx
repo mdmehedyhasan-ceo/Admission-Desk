@@ -15,7 +15,15 @@ type EmployeeRow = {
   reportingTo: string | null;
   status: string;
   databrandixId: string | null;
+  /** The linked profile's role (from profiles.role via employees.profile_id,
+   *  or the profile's own role in the pre-migration fallback). Display only:
+   *  when it is 'counselor' the row shows the counselor title instead of the
+   *  stored designation. Never reclassifies anyone. */
+  profileRole: string | null;
 };
+
+/** Display title for a counselor row; otherwise the stored designation. */
+const COUNSELOR_TITLE = "Education Counselor (Telecommunication Officer)";
 
 export default async function EmployeesPage({
   searchParams,
@@ -49,6 +57,20 @@ export default async function EmployeesPage({
 
   if (!directoryError && directoryRows) {
     directoryReady = true;
+    // Linked profiles' roles, for the display-only counselor title below.
+    // Looked up by employees.profile_id; rows without a linked profile keep
+    // their stored designation.
+    const profileIds = [...new Set(directoryRows.map((e) => e.profile_id).filter(Boolean))] as string[];
+    let roleByProfileId = new Map<string, string>();
+    if (profileIds.length > 0) {
+      const { data: linkedProfiles } = await supabase
+        .from("profiles")
+        .select("id, role")
+        .in("id", profileIds);
+      roleByProfileId = new Map(
+        ((linkedProfiles ?? []) as { id: string; role: string }[]).map((p) => [p.id, p.role])
+      );
+    }
     rows = directoryRows.map((e) => ({
       key: e.id,
       employeeId: e.employee_code ?? "—",
@@ -59,6 +81,7 @@ export default async function EmployeesPage({
       reportingTo: e.reporting_to,
       status: e.status ?? "Active",
       databrandixId: e.databrandix_id,
+      profileRole: e.profile_id ? (roleByProfileId.get(e.profile_id) ?? null) : null,
     }));
   } else {
     // 2) Pre-migration fallback: the directory table does not exist yet, so
@@ -81,6 +104,7 @@ export default async function EmployeesPage({
       reportingTo: null,
       status: e.approved ? "Active" : "Pending approval",
       databrandixId: null,
+      profileRole: e.role ?? null,
     }));
   }
 
@@ -144,7 +168,18 @@ export default async function EmployeesPage({
                     <td className="py-2.5 px-3 text-slate-500">{e.employeeId}</td>
                     <td className="py-2.5 px-3 font-semibold text-slate-900">{e.name}</td>
                     <td className="py-2.5 px-3">{e.email}</td>
-                    <td className="py-2.5 px-3">{e.designation}</td>
+                    <td className="py-2.5 px-3">
+                      {e.profileRole === "counselor" ? (
+                        <>
+                          {COUNSELOR_TITLE}
+                          {e.designation && e.designation !== COUNSELOR_TITLE && (
+                            <span className="block text-xs text-slate-500">{e.designation}</span>
+                          )}
+                        </>
+                      ) : (
+                        e.designation
+                      )}
+                    </td>
                     <td className="py-2.5 px-3">{e.department}</td>
                     <td className="py-2.5 px-3">{e.reportingTo ?? "—"}</td>
                     <td className="py-2.5 px-3">

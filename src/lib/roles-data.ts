@@ -101,7 +101,7 @@ export async function rolesTablesAvailable(): Promise<boolean> {
 }
 
 /**
- * All roles for the list page: the 4 built-ins (from src/lib/roles.ts,
+ * All roles for the list page: the 5 built-ins (from src/lib/roles.ts,
  * with live member counts) plus custom roles from the table when it is
  * live. On any error, built-ins only — the caller shows the migration note.
  */

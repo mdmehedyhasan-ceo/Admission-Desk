@@ -18,7 +18,7 @@ export async function changeUserRole(formData: FormData) {
   const session = await requireRole(["super_admin"]);
   const id = String(formData.get("id") ?? "");
   const role = String(formData.get("role") ?? "") as Role;
-  if (!id || !["coordinator", "officer", "viewer"].includes(role)) return;
+  if (!id || !["coordinator", "officer", "counselor", "viewer"].includes(role)) return;
   const supabase = await createServerSupabase();
   await supabase.from("profiles").update({ role }).eq("id", id);
   revalidatePath("/panel");

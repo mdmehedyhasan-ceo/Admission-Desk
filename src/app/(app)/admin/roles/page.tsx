@@ -75,7 +75,7 @@ export default async function RolesPage({
           <p className="text-sm font-semibold text-amber-800">Custom roles are not available yet</p>
           <p className="text-sm text-amber-700 mt-1">
             Custom roles need the database migration (supabase/migrations/20261226-roles-access.sql) — it has not
-            been run yet, so only the 4 built-in roles are available.
+            been run yet, so only the 5 built-in roles are available.
           </p>
         </Card>
       )}

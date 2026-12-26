@@ -61,7 +61,7 @@ export default async function AdminEmployeesPage() {
         <Card>
           <p className="text-sm text-slate-600">
             Custom roles are not available yet — the Roles &amp; Access migration has not been run,
-            so only the four built-in roles can be assigned. The built-in roles work as normal.
+            so only the five built-in roles can be assigned. The built-in roles work as normal.
           </p>
         </Card>
       )}

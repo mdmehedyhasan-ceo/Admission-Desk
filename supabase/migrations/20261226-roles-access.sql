@@ -8,14 +8,20 @@
 -- whenever `role_id` is null.
 --
 -- Until this migration is run, the app works exactly as before: every user
--- resolves to one of the 4 built-in matrices in src/lib/roles.ts, and the
+-- resolves to one of the 5 built-in matrices in src/lib/roles.ts, and the
 -- Roles pages show an honest note that custom roles need this migration.
 --
 -- Seed matrices below are copied EXACTLY from BUILTIN_ROLES in
--- src/lib/roles.ts (super_admin = all access on all 24 modules;
--- coordinator / officer / viewer as defined there). Do not edit the
--- seeded permission rows by hand — change the defaults in roles.ts and
+-- src/lib/roles.ts (super_admin = all access on all 29 modules;
+-- coordinator / officer / counselor / viewer as defined there). Do not edit
+-- the seeded permission rows by hand — change the defaults in roles.ts and
 -- re-derive this file.
+--
+-- NOTE: the profiles.role CHECK constraint in supabase/schema.sql still
+-- allows only the original 4 values. The 5th value ('counselor') is added
+-- by the separate proposal-only migration
+-- supabase/migrations/20261226-counselor-role.sql — run that one too, or
+-- 'counselor' cannot be stored in profiles.role.
 
 -- ---------------------------------------------------------------------------
 -- 1. Roles table (one row per role; built-ins are seeded, customs are
@@ -59,7 +65,7 @@ alter table public.profiles
   add column if not exists role_id uuid references public.roles (id) on delete set null;
 
 -- ---------------------------------------------------------------------------
--- 4. Seed the 4 built-in roles (fixed UUIDs so the permission rows below
+-- 4. Seed the 5 built-in roles (fixed UUIDs so the permission rows below
 --    can reference them; re-runnable via ON CONFLICT).
 -- ---------------------------------------------------------------------------
 insert into public.roles (id, key, name, description, is_builtin) values
@@ -70,7 +76,9 @@ insert into public.roles (id, key, name, description, is_builtin) values
   ('00000000-0000-0000-0000-000000000003', 'officer', 'Admission Officer',
    'Works only on their own leads and tasks. Read-only on office-wide reports.', true),
   ('00000000-0000-0000-0000-000000000004', 'viewer', 'Viewer',
-   'Read-only access to dashboards, leads and reports. Cannot create, edit or delete anything.', true)
+   'Read-only access to dashboards, leads and reports. Cannot create, edit or delete anything.', true),
+  ('00000000-0000-0000-0000-000000000005', 'counselor', 'Education Counselor (Telecommunication Officer)',
+   'Backend caller — calls students and hands positive leads over. Same access as an Admission Officer, plus read/write on Work so they can log work.', true)
 on conflict (key) do nothing;
 
 -- 5. Seed the built-in matrices — copied EXACTLY from BUILTIN_ROLES.
@@ -211,6 +219,44 @@ insert into public.role_permissions (role_id, module, can_view, can_create, can_
   ('00000000-0000-0000-0000-000000000004', 'kpi_fees', false, false, false, false),
   ('00000000-0000-0000-0000-000000000004', 'qr_links', true, false, false, false),
   ('00000000-0000-0000-0000-000000000004', 'roles_access', false, false, false, false)
+on conflict (role_id, module) do nothing;
+
+-- counselor: same as officer, except Work is read/write (view+create+edit,
+-- no delete) so counselors can log work. View-only on dashboard / calendar /
+-- knowledge_base / notice_board / events / tickets / reports / deals /
+-- messaging / kpi_fees / qr_links; read/write (view+create+edit, no delete)
+-- on leads / lead_contacts / calls_today / bad_contacts / support_desk /
+-- work; nothing else.
+insert into public.role_permissions (role_id, module, can_view, can_create, can_edit, can_delete) values
+  ('00000000-0000-0000-0000-000000000005', 'dashboard', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'calendar', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'leads', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000005', 'lead_contacts', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000005', 'calls_today', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000005', 'bad_contacts', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000005', 'tl_desk', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'support_desk', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000005', 'officer_duty', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'hr', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'finance', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'work', true, true, true, false),
+  ('00000000-0000-0000-0000-000000000005', 'tickets', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'events', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'notice_board', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'knowledge_base', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'recruit', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'biometric', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'performance', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'monitor_center', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'reports', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'settings', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'csv_import', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'lead_admin', false, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'deals', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'messaging', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'kpi_fees', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'qr_links', true, false, false, false),
+  ('00000000-0000-0000-0000-000000000005', 'roles_access', false, false, false, false)
 on conflict (role_id, module) do nothing;
 
 -- ---------------------------------------------------------------------------

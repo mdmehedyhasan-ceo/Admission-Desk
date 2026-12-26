@@ -6,7 +6,7 @@ import type { SessionUser } from "./auth";
 /**
  * Roles & Access — permission matrix core.
  *
- * The 4 built-in roles are the system defaults (their matrices live here).
+ * The 5 built-in roles are the system defaults (their matrices live here).
  * Custom roles live in the `roles` / `role_permissions` tables (proposal-only
  * migration `supabase/migrations/20261226-roles-access.sql`, NOT run yet).
  * Until that migration is run, every user resolves to a built-in matrix and
@@ -65,7 +65,7 @@ export interface PermissionSet {
 export type PermissionMatrix = Record<ModuleId, PermissionSet>;
 
 export interface RoleDefinition {
-  /** Built-in key ('super_admin' | 'coordinator' | 'officer' | 'viewer') or a custom role's key. */
+  /** Built-in key ('super_admin' | 'coordinator' | 'officer' | 'counselor' | 'viewer') or a custom role's key. */
   key: string;
   name: string;
   description: string;
@@ -94,7 +94,7 @@ export interface RolePermissionRow {
   can_delete: boolean;
 }
 
-export const BUILTIN_ROLE_KEYS: Role[] = ["super_admin", "coordinator", "officer", "viewer"];
+export const BUILTIN_ROLE_KEYS: Role[] = ["super_admin", "coordinator", "officer", "counselor", "viewer"];
 
 const none = (): PermissionSet => ({ view: false, create: false, edit: false, delete: false });
 const all = (): PermissionSet => ({ view: true, create: true, edit: true, delete: true });
@@ -178,6 +178,17 @@ export const BUILTIN_ROLES: Record<Role, RoleDefinition> = {
       ["leads", "lead_contacts", "calls_today", "bad_contacts", "support_desk"]
     ),
   },
+  counselor: {
+    key: "counselor",
+    name: "Education Counselor (Telecommunication Officer)",
+    description:
+      "Backend caller — calls students and hands positive leads over. Same access as an Admission Officer, plus read/write on Work so they can log work.",
+    builtin: true,
+    matrix: workMatrix(
+      ["dashboard", "calendar", "knowledge_base", "notice_board", "events", "tickets", "reports", "deals", "messaging", "kpi_fees", "qr_links"],
+      ["leads", "lead_contacts", "calls_today", "bad_contacts", "support_desk", "work"]
+    ),
+  },
   viewer: {
     key: "viewer",
     name: "Viewer",
@@ -191,7 +202,7 @@ export const BUILTIN_ROLES: Record<Role, RoleDefinition> = {
 };
 
 export function getBuiltInRole(key: string): RoleDefinition | null {
-  if (key === "super_admin" || key === "coordinator" || key === "officer" || key === "viewer") {
+  if (key === "super_admin" || key === "coordinator" || key === "officer" || key === "counselor" || key === "viewer") {
     return BUILTIN_ROLES[key];
   }
   return null;

@@ -62,24 +62,74 @@ export const dynamic = "force-dynamic";
 
 const ACTIVE_EXCLUDED: LeadStage[] = ["admitted", "rejected_lost"];
 
+/* Tooltips carry the English meaning of the Bengali tooltip texts on the
+   DataBrandix My Calls chips (counselor deep dive 2026-12-26, §3.2). */
 const CHIPS = [
-  { key: "all", label: "All" },
-  { key: "re_enquire", label: "Re-Enquire" },
-  { key: "first_contact", label: "First contact pending" },
-  { key: "call_again", label: "Call again" },
-  { key: "number_fixed", label: "Number Fixed" },
-  { key: "overdue", label: "Overdue" },
-  { key: "today_followup", label: "Today Follow-Up" },
-  { key: "upcoming_followup", label: "Upcoming Follow-Up" },
-  { key: "hot", label: "Hot" },
-  { key: "today_visit", label: "Today Visit Schedule" },
-  { key: "upcoming_visit", label: "Upcoming Visit Schedule" },
-  { key: "rescheduled", label: "Rescheduled" },
-  { key: "no_show", label: "No Show" },
-  { key: "booking_due", label: "Booking due" },
-  { key: "counseling_pending", label: "Counseling Pending (Visited)" },
-  { key: "academic_incomplete", label: "Academic info incomplete" },
-  { key: "old_leads", label: "Old leads" },
+  { key: "all", label: "All", tip: "All" },
+  { key: "re_enquire", label: "Re-Enquire", tip: "Re-enquiry leads" },
+  {
+    key: "first_contact",
+    label: "First contact pending",
+    tip: "Newly assigned leads with no first contact yet",
+  },
+  { key: "call_again", label: "Call again", tip: "Needs another call" },
+  {
+    key: "number_fixed",
+    label: "Number Fixed",
+    tip: "Leads whose number was fixed",
+  },
+  {
+    key: "overdue",
+    label: "Overdue",
+    tip: "Leads whose follow-up is missed by more than 7 days",
+  },
+  {
+    key: "today_followup",
+    label: "Today Follow-Up",
+    tip: "Follow-ups due today",
+  },
+  {
+    key: "upcoming_followup",
+    label: "Upcoming Follow-Up",
+    tip: "Follow-ups due soon",
+  },
+  {
+    key: "hot",
+    label: "Hot",
+    tip: "Leads currently in Hot Call stage. A look-over list; they do not come into All by themselves.",
+  },
+  {
+    key: "today_visit",
+    label: "Today Visit Schedule",
+    tip: "Visits scheduled for today",
+  },
+  {
+    key: "upcoming_visit",
+    label: "Upcoming Visit Schedule",
+    tip: "Visits scheduled ahead",
+  },
+  { key: "rescheduled", label: "Rescheduled", tip: "Rescheduled visits" },
+  {
+    key: "no_show",
+    label: "No Show",
+    tip: "Visits the student did not attend",
+  },
+  { key: "booking_due", label: "Booking due", tip: "Seat bookings due" },
+  {
+    key: "counseling_pending",
+    label: "Counseling Pending (Visited)",
+    tip: "Visited leads waiting for counseling",
+  },
+  {
+    key: "academic_incomplete",
+    label: "Academic info incomplete",
+    tip: "Leads needing Academic info before moving to Hot Call",
+  },
+  {
+    key: "old_leads",
+    label: "Old leads",
+    tip: "Leads older than 30 days",
+  },
 ] as const;
 
 type ChipKey = (typeof CHIPS)[number]["key"];
@@ -677,6 +727,7 @@ export default async function MyCallsPage({
             <Link
               key={c.key}
               href={chipHref(c.key)}
+              title={c.tip}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-semibold ${
                 active
                   ? "bg-slate-900 text-white border-slate-900"

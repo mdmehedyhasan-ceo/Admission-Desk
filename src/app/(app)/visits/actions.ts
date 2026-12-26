@@ -1,8 +1,11 @@
 "use server";
 
+import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite, canSeeAllLeads } from "@/lib/auth";
+import { canAdmit } from "@/lib/can-admit";
+import { applyHandBack, type HandBackRow } from "@/app/(app)/handovers/actions";
 
 /** DB visits.status values that the quick actions may set. */
 const QUICK_STATUSES = ["visited", "no_show", "rescheduled", "admitted"];
@@ -102,11 +105,14 @@ export async function updateVisitStatus(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const status = String(formData.get("status") ?? "");
   if (!id || !QUICK_STATUSES.includes(status)) return;
+  /* Counselors cannot admit (DataBrandix counselor deep dive §3.5) —
+     a counselor reaching an admit action sees the access-denied page. */
+  if (status === "admitted" && !canAdmit(session)) redirect("/access-denied");
   const supabase = await createServerSupabase();
   // Only the assigned officer or an admin may change a visit's status.
   const { data: existing } = await supabase
     .from("visits")
-    .select("id, assigned_officer_id")
+    .select("id, lead_id, scheduled_for, assigned_officer_id")
     .eq("id", id)
     .single();
   if (!existing) return;
@@ -128,8 +134,36 @@ export async function updateVisitStatus(formData: FormData) {
       .update({ stage: status === "admitted" ? "admitted" : "visited" })
       .eq("id", visit.lead_id);
   }
+  if (visit?.lead_id && status === "no_show") {
+    /* No Show — the lead goes back to the counselor who handed it over
+       (deep dive §3.4). Only when a handover exists for this lead; a
+       walk-in with no handover simply stays with its owner. */
+    const { data: handover } = await supabase
+      .from("handovers")
+      .select("id, lead_id, lead_name, from_officer, from_officer_id, to_officer_id, to_officer_name, status, reason, note")
+      .eq("lead_id", visit.lead_id)
+      .eq("status", "to_call")
+      .order("handed_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (handover) {
+      const when = existing.scheduled_for
+        ? new Date(existing.scheduled_for).toISOString().slice(0, 10)
+        : "";
+      await applyHandBack(
+        supabase,
+        handover as HandBackRow,
+        "No Show — student did not come",
+        when ? `Visit scheduled for ${when} marked No Show.` : "Visit marked No Show.",
+        session.profile?.full_name ?? "",
+        session.authId
+      );
+    }
+  }
   revalidatePath("/visits");
   revalidatePath("/walk-in-worklist");
   revalidatePath("/walk-in-admin");
   revalidatePath("/walk-in");
+  revalidatePath("/handovers");
+  revalidatePath("/home");
 }

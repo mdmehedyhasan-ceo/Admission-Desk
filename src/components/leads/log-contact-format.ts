@@ -13,6 +13,9 @@
  *   Call Summary: <optional summary>          (label varies by channel:
  *     "Session Summary" for Physical Visit, "Message Summary" for
  *     WhatsApp Message / SMS, "Email Summary" for Email)
+ *   Who called: Outbound         (connected Phone / WhatsApp calls only)
+ *   Talk time: 12m 30s           (connected Phone / WhatsApp calls only)
+ *   Info Sent via: WhatsApp, Email   (only when info was sent)
  *   Info Sent Items: <optional, only when present in a stored body>
  *   Admission Policy: <optional, Physical Visit → Admit only>
  *   Visit Scheduled: Yes                       (only when the contact
@@ -37,6 +40,12 @@ export interface ParsedContact {
   summary: string;
   /** Label the summary was stored under, e.g. "Call Summary". */
   summaryLabel: string;
+  /** e.g. "Outbound" — only for connected Phone / WhatsApp calls. */
+  whoCalled: string;
+  /** e.g. "12m 30s" — only for connected Phone / WhatsApp calls. */
+  talkTime: string;
+  /** e.g. "WhatsApp, Email" — only when info was sent with the contact. */
+  infoSentVia: string;
   /** e.g. "Scholarship Info" — only when the stored body has the line. */
   infoSent: string;
   /** e.g. "Main Policy" — only for Physical Visit → Admit contacts. */
@@ -83,6 +92,14 @@ export function buildContactBody(input: {
   reminderOn: boolean;
   /** Defaults to summaryLabelForChannel(channelLabel). */
   summaryLabel?: string;
+  /** Connected Phone / WhatsApp calls only: "Outbound" | "Inbound". */
+  whoCalled?: string;
+  /** Connected Phone / WhatsApp calls only, pre-formatted e.g. "12m 30s". */
+  talkTime?: string;
+  /** e.g. "WhatsApp, Email" — from the More details checkboxes. */
+  infoSentVia?: string;
+  /** e.g. "Admission Form, Brochure" — from the More details pills. */
+  infoSentItems?: string;
   /** Physical Visit → Admit only. */
   admissionPolicy?: string;
   /** True when this contact moved the lead to Schedule Visit. */
@@ -95,6 +112,10 @@ export function buildContactBody(input: {
   if (input.summary.trim()) {
     lines.push(`${input.summaryLabel ?? summaryLabelForChannel(input.channelLabel)}: ${input.summary.trim()}`);
   }
+  if (input.whoCalled?.trim()) lines.push(`Who called: ${input.whoCalled.trim()}`);
+  if (input.talkTime?.trim()) lines.push(`Talk time: ${input.talkTime.trim()}`);
+  if (input.infoSentVia?.trim()) lines.push(`Info Sent via: ${input.infoSentVia.trim()}`);
+  if (input.infoSentItems?.trim()) lines.push(`Info Sent Items: ${input.infoSentItems.trim()}`);
   if (input.admissionPolicy?.trim()) lines.push(`Admission Policy: ${input.admissionPolicy.trim()}`);
   if (input.visitScheduled) lines.push("Visit Scheduled: Yes");
   if (input.nextFollowupLabel) lines.push(`Next Follow-up: ${input.nextFollowupLabel}`);
@@ -111,6 +132,9 @@ export function parseContactBody(body: string): ParsedContact {
   const prospectsLabel = m ? m[2] : "";
   let summary = "";
   let summaryLabel = "";
+  let whoCalled = "";
+  let talkTime = "";
+  let infoSentVia = "";
   let infoSent = "";
   let admissionPolicy = "";
   let visitScheduled = false;
@@ -124,7 +148,10 @@ export function parseContactBody(body: string): ParsedContact {
     if (summaryPrefix) {
       summary = line.slice(summaryPrefix.length);
       summaryLabel = summaryPrefix.slice(0, -2);
-    } else if (line.startsWith("Info Sent Items: ")) infoSent = line.slice("Info Sent Items: ".length);
+    } else if (line.startsWith("Who called: ")) whoCalled = line.slice("Who called: ".length);
+    else if (line.startsWith("Talk time: ")) talkTime = line.slice("Talk time: ".length);
+    else if (line.startsWith("Info Sent via: ")) infoSentVia = line.slice("Info Sent via: ".length);
+    else if (line.startsWith("Info Sent Items: ")) infoSent = line.slice("Info Sent Items: ".length);
     else if (line.startsWith("Admission Policy: ")) admissionPolicy = line.slice("Admission Policy: ".length);
     else if (line === "Visit Scheduled: Yes") visitScheduled = true;
     else if (line.startsWith("Next Follow-up: ")) nextFollowup = line.slice("Next Follow-up: ".length);
@@ -146,6 +173,9 @@ export function parseContactBody(body: string): ParsedContact {
     note,
     summary,
     summaryLabel,
+    whoCalled,
+    talkTime,
+    infoSentVia,
     infoSent,
     admissionPolicy,
     visitScheduled,

@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canSeeAllLeads } from "@/lib/auth";
+import { markHandoverDone, handBackHandover } from "./actions";
+import { HAND_BACK_REASONS } from "@/lib/constants";
 import { PageTitle, Card, Badge, EmptyState } from "@/components/ui";
+import { dhakaDateOf, dhakaToday } from "../walk-in/helpers";
 import type { Handover, Lead } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +13,13 @@ export const dynamic = "force-dynamic";
 /* Local English helpers. The shared format/constants helpers use      */
 /* Bengali digits and labels, so this page formats everything in       */
 /* English: dates DD-MM-YYYY, times 12-hour.                          */
+/*                                                                     */
+/* Tabs (DataBrandix counselor deep dive 2026-12-26, §3.4):            */
+/*   Today   — "back to you": leads that came back to the counselor    */
+/*             (visit No Show / came but not admitted), with a         */
+/*             follow-up due, the original handover note and the "Why  */
+/*             it came back" reason — plus handovers made today.       */
+/*   History — every handover, with Admitted / Returned outcomes.      */
 /* ------------------------------------------------------------------ */
 
 const STAGE_LABELS_EN: Record<string, string> = {
@@ -39,10 +49,22 @@ function fmtDate(value: string | null | undefined): string {
   return `${dd}-${mm}-${d.getFullYear()}`;
 }
 
+function fmtDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "—";
+  let h = d.getHours();
+  const ampm = h < 12 ? "am" : "pm";
+  h = h % 12 === 0 ? 12 : h % 12;
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${fmtDate(value)}, ${h}:${mm} ${ampm}`;
+}
+
 /* Spec status labels mapped to what the database can actually store.
-   The handovers table only allows status 'to_call' | 'done' (see
-   supabase/schema.sql). "In Progress" and "Handed Back" have no DB
-   value, so filtering by them returns no rows and a note is shown. */
+   The handovers table allows status 'to_call' | 'done' today, plus
+   'handed_back' after the proposal migration
+   supabase/migrations/20261226-handed-back-parity.sql. "In Progress" has
+   no DB value, so filtering by it returns no rows and a note is shown. */
 const STATUS_OPTIONS = [
   { value: "", label: "All Statuses" },
   { value: "waiting", label: "Waiting" },
@@ -56,9 +78,9 @@ const STATUS_OPTIONS = [
 const REASON_OPTIONS = ["Unreachable", "Left Job", "No Response", "Resigned", "Other"];
 
 /* Best-effort reason derived from the latest note on the lead.
-   The handovers table has NO reason column (schema gap), so this is a
-   keyword scan of free text, not a stored value. Returns null when
-   nothing matches. */
+   Used only when the handover row itself has no stored reason — the
+   reason column exists only after the proposal migration
+   supabase/migrations/20261226-handovers-parity.sql is applied. */
 function deriveReasonFromNote(body: string | null | undefined): string | null {
   if (!body) return null;
   const b = body.toLowerCase();
@@ -67,6 +89,17 @@ function deriveReasonFromNote(body: string | null | undefined): string | null {
   if (/left (the )?job|quit( the)? job|left job/.test(b)) return "Left Job";
   if (/no response|not responding|did not respond|no reply|not replied/.test(b)) return "No Response";
   return null;
+}
+
+/* "Why it came back" parsed from the hand-back system note on the lead's
+   timeline ("Handed back to <name>: <reason>. ..."). Used only when the
+   handover row itself has no returned_reason — that column exists only
+   after the proposal migration supabase/migrations/
+   20261226-handed-back-parity.sql is applied. */
+function deriveReturnedReasonFromNote(body: string | null | undefined): string | null {
+  if (!body) return null;
+  const m = body.match(/^Handed back to [^:]+: (.+?)\./);
+  return m ? m[1].trim() : null;
 }
 
 function pageHref(
@@ -113,6 +146,7 @@ export default async function HandoversPage({
 }) {
   const session = await requireUser();
   const params = await searchParams;
+  const tab = params.tab === "history" ? "history" : "today";
   const q = (params.q ?? "").trim();
   const status = params.status ?? "";
   const source = params.source ?? "";
@@ -123,29 +157,62 @@ export default async function HandoversPage({
   const supabase = await createServerSupabase();
   const seeAll = canSeeAllLeads(session);
   const readOnly = session.profile?.role === "viewer";
+  const myName = session.profile?.full_name ?? "";
 
-  let hQuery = supabase
-    .from("handovers")
-    .select("*")
-    .order("handed_at", { ascending: false })
-    .limit(500);
-  if (!seeAll) hQuery = hQuery.eq("to_officer_id", session.authId);
-  const { data: handoversRaw } = await hQuery;
-  const handovers = (handoversRaw ?? []) as Handover[];
+  // Non-admins see handovers addressed TO them plus handovers they sent
+  // (from_officer = their name) — a handed-back lead's row is addressed
+  // to the officer, so the "back to you" list needs the second set.
+  // from_officer is a name column that exists today; from_officer_id
+  // only exists after the proposal migration, so it is not filtered on.
+  let handoversRaw: Handover[] = [];
+  if (seeAll) {
+    const { data } = await supabase
+      .from("handovers")
+      .select("*")
+      .order("handed_at", { ascending: false })
+      .limit(500);
+    handoversRaw = (data ?? []) as Handover[];
+  } else {
+    const [{ data: toMe }, { data: fromMe }] = await Promise.all([
+      supabase
+        .from("handovers")
+        .select("*")
+        .eq("to_officer_id", session.authId)
+        .order("handed_at", { ascending: false })
+        .limit(500),
+      supabase
+        .from("handovers")
+        .select("*")
+        .eq("from_officer", myName)
+        .order("handed_at", { ascending: false })
+        .limit(500),
+    ]);
+    const byId = new Map<string, Handover>();
+    for (const h of [...((toMe ?? []) as Handover[]), ...((fromMe ?? []) as Handover[])]) {
+      byId.set(h.id, h);
+    }
+    handoversRaw = [...byId.values()].sort((a, b) =>
+      String(b.handed_at).localeCompare(String(a.handed_at))
+    );
+  }
+  const handovers = handoversRaw;
 
-  // Linked leads: phone, email, source and stage for each handover.
+  // Linked leads: phone, email, source, stage and next follow-up for each handover.
   const leadIds = [...new Set(handovers.map((h) => h.lead_id))];
   const leadMap = new Map<string, Lead>();
   if (leadIds.length > 0) {
     const { data: leadsRaw } = await supabase
       .from("leads")
-      .select("id, name, mobile, email, program, source, stage, owner_id, owner_name")
+      .select("id, name, mobile, email, program, source, stage, owner_id, owner_name, next_followup_at")
       .in("id", leadIds);
     ((leadsRaw ?? []) as Lead[]).forEach((l) => leadMap.set(l.id, l));
   }
 
-  // Latest note per lead, used only to derive a handover reason.
+  // Latest note per lead, used only to derive a handover reason — and the
+  // hand-back system note, used to derive the "Why it came back" reason
+  // until the returned_reason column exists.
   const reasonMap = new Map<string, string>();
+  const returnedReasonMap = new Map<string, string>();
   if (leadIds.length > 0) {
     const { data: notesRaw } = await supabase
       .from("lead_notes")
@@ -153,14 +220,33 @@ export default async function HandoversPage({
       .in("lead_id", leadIds)
       .order("created_at", { ascending: false })
       .limit(1000);
-    const seen = new Set<string>();
+    const seenReason = new Set<string>();
+    const seenReturned = new Set<string>();
     for (const n of (notesRaw ?? []) as { lead_id: string; body: string }[]) {
-      if (seen.has(n.lead_id)) continue;
-      seen.add(n.lead_id);
-      const reason = deriveReasonFromNote(n.body);
-      if (reason) reasonMap.set(n.lead_id, reason);
+      if (!seenReason.has(n.lead_id)) {
+        seenReason.add(n.lead_id);
+        const reason = deriveReasonFromNote(n.body);
+        if (reason) reasonMap.set(n.lead_id, reason);
+      }
+      if (!seenReturned.has(n.lead_id)) {
+        const returned = deriveReturnedReasonFromNote(n.body);
+        if (returned) {
+          seenReturned.add(n.lead_id);
+          returnedReasonMap.set(n.lead_id, returned);
+        }
+      }
     }
   }
+
+  // A handover counts as Returned when its status is 'handed_back'
+  // (after the proposal migration) OR a return reason is recorded —
+  // on the row, or in the hand-back timeline note.
+  const isReturned = (h: Handover): boolean =>
+    h.status === "handed_back" ||
+    !!h.returned_reason?.trim() ||
+    returnedReasonMap.has(h.lead_id);
+  const returnedReason = (h: Handover): string | null =>
+    h.returned_reason?.trim() ? h.returned_reason : (returnedReasonMap.get(h.lead_id) ?? null);
 
   // Summary cards. Only "to_call" / "done" exist in the DB; the rest
   // are derived from the linked lead where possible.
@@ -171,10 +257,22 @@ export default async function HandoversPage({
   });
   const admitted = handovers.filter((h) => leadMap.get(h.lead_id)?.stage === "admitted");
   const unassigned = handovers.filter((h) => !h.to_officer_id);
-  // "Handed Back" has no stored value anywhere: always 0 (schema gap).
-  const handedBack = 0;
+  // "Handed Back" is stored only after the proposal migration
+  // (20261226-handed-back-parity.sql) adds it to the status check; until
+  // then it is derived from the stored return reason / timeline note.
+  const handedBack = handovers.filter(isReturned);
 
-  const unmappedStatus = status === "in_progress" || status === "handed_back";
+  // Today tab: "back to you" — returned leads whose counselor is the
+  // viewer (admins see every returned lead). Clear this list every day.
+  const backToYou = handedBack.filter((h) =>
+    seeAll
+      ? true
+      : h.from_officer_id === session.authId || (h.from_officer || "") === myName
+  );
+  const today = dhakaToday();
+  const handedToday = handovers.filter((h) => dhakaDateOf(h.handed_at) === today);
+
+  const unmappedStatus = status === "in_progress";
 
   let filtered = handovers;
   if (q) {
@@ -195,7 +293,8 @@ export default async function HandoversPage({
   else if (status === "admitted") filtered = filtered.filter((h) => leadMap.get(h.lead_id)?.stage === "admitted");
   else if (status === "unassigned") filtered = filtered.filter((h) => !h.to_officer_id);
   else if (status === "lost") filtered = filtered.filter((h) => leadMap.get(h.lead_id)?.stage === "rejected_lost");
-  else if (status === "in_progress" || status === "handed_back") filtered = [];
+  else if (status === "handed_back") filtered = filtered.filter(isReturned);
+  else if (status === "in_progress") filtered = [];
 
   const total = filtered.length;
   const totalPages = Math.max(1, Math.ceil(total / perPage));
@@ -211,6 +310,7 @@ export default async function HandoversPage({
     source: params.source,
     per_page: params.per_page,
   };
+  const tabHref = (t: "today" | "history") => `/handovers?tab=${t}`;
 
   return (
     <div className="space-y-4">
@@ -229,179 +329,377 @@ export default async function HandoversPage({
         or mark it lost.
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <StatBox label="To Call" value={toCall.length} tone="blue" />
-        <StatBox label="Waiting" value={waiting.length} tone="amber" />
-        <StatBox label="Admitted" value={admitted.length} tone="green" />
-        <StatBox label="Handed Back" value={handedBack} tone="slate" />
-        <StatBox label="Unassigned" value={unassigned.length} tone="red" />
-      </div>
-      <p className="text-xs text-slate-500">
-        Note: the handovers table stores only To Call and Done. Admitted and Unassigned
-        are derived from the linked lead; Handed Back has no stored value, so it always
-        shows 0 until a handover outcome is added to the database.
-      </p>
-
-      <Card>
-        <form method="get" className="flex flex-wrap gap-2">
-          <input
-            name="q"
-            defaultValue={q}
-            placeholder="Search by name, phone or email"
-            className="flex-1 min-w-44 rounded-xl border border-slate-300 px-3 py-2 text-sm"
-          />
-          <select name="status" defaultValue={status} className={selectCls}>
-            {STATUS_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-          <select
-            name="reason"
-            defaultValue=""
-            disabled
-            title="Reason is not stored in the database, so this filter is unavailable."
-            className={`${selectCls} disabled:opacity-60`}
-          >
-            <option value="">All Reasons</option>
-            {REASON_OPTIONS.map((r) => (
-              <option key={r} value={r}>{r}</option>
-            ))}
-          </select>
-          <select name="source" defaultValue={source} className={selectCls}>
-            <option value="">All Sources</option>
-            <option value="web">Website</option>
-            <option value="facebook">Facebook</option>
-            <option value="walk_in">Walk-in</option>
-            <option value="referral">Referral</option>
-            <option value="phone">Phone Call</option>
-          </select>
-          <button type="submit" className="bg-blue-600 text-white font-bold rounded-xl px-4 py-2 text-sm">
-            Search
-          </button>
-          {(q || status || source) && (
-            <Link href="/handovers" className="text-sm text-blue-600 font-semibold self-center">
-              Reset
-            </Link>
+      {/* Tabs: Today / History (DataBrandix §3.4) */}
+      <div className="flex gap-6 border-b border-slate-200">
+        <Link
+          href={tabHref("today")}
+          className={
+            tab === "today"
+              ? "pb-2 text-sm font-semibold text-blue-600 border-b-2 border-blue-600 -mb-px"
+              : "pb-2 text-sm font-semibold text-slate-500 hover:text-slate-700"
+          }
+        >
+          Today
+          {backToYou.length > 0 && (
+            <span className="ml-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
+              {backToYou.length} back to you
+            </span>
           )}
-        </form>
-        <p className="text-xs text-slate-500 mt-2">
-          The Reason filter is disabled: the handovers table has no reason column, so
-          reasons cannot be filtered reliably. The Reason column below shows a reason
-          only when it can be guessed from the latest note on the lead.
-        </p>
-      </Card>
+        </Link>
+        <Link
+          href={tabHref("history")}
+          className={
+            tab === "history"
+              ? "pb-2 text-sm font-semibold text-blue-600 border-b-2 border-blue-600 -mb-px"
+              : "pb-2 text-sm font-semibold text-slate-500 hover:text-slate-700"
+          }
+        >
+          History
+        </Link>
+      </div>
 
-      {unmappedStatus && (
-        <Card>
-          <p className="text-sm text-amber-800">
-            No records: the status “{STATUS_OPTIONS.find((o) => o.value === status)?.label}”
-            has no matching value in the database. Handovers only store To Call and Done.
-          </p>
-        </Card>
-      )}
+      {tab === "today" ? (
+        <>
+          {/* Back to you — returned leads. Clear this list every day. */}
+          <Card>
+            <h2 className="font-bold">
+              {backToYou.length} back to you
+            </h2>
+            <p className="text-sm text-slate-500 mt-1">
+              Clear this list every day. If the student does not come, the lead goes
+              back to the counselor — call them again on the follow-up date shown.
+            </p>
+            {backToYou.length === 0 ? (
+              <EmptyState text="No leads came back to you today." />
+            ) : (
+              <div className="overflow-x-auto mt-3">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-slate-500 border-b">
+                      <th className="py-2 pr-2 font-semibold">Student</th>
+                      <th className="py-2 pr-2 font-semibold">To (officer)</th>
+                      <th className="py-2 pr-2 font-semibold">Visit time</th>
+                      <th className="py-2 pr-2 font-semibold">Follow-up due</th>
+                      <th className="py-2 pr-2 font-semibold">Status</th>
+                      <th className="py-2 pr-2 font-semibold">Note</th>
+                      <th className="py-2 font-semibold">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {backToYou.slice(0, 50).map((h) => {
+                      const lead = leadMap.get(h.lead_id);
+                      const why = returnedReason(h);
+                      return (
+                        <tr key={h.id} className="border-b last:border-0">
+                          <td className="py-2.5 pr-2 font-semibold">
+                            <Link href={`/leads/${h.lead_id}`} className="text-blue-600 hover:underline">
+                              {h.lead_name}
+                            </Link>
+                            <span className="block text-xs font-normal text-slate-500">
+                              {lead ? (STAGE_LABELS_EN[lead.stage] ?? lead.stage) : ""}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-2">{h.to_officer_name || "—"}</td>
+                          <td className="py-2.5 pr-2 whitespace-nowrap">{fmtDateTime(h.handed_at)}</td>
+                          <td className="py-2.5 pr-2 whitespace-nowrap">
+                            {lead?.next_followup_at ? fmtDateTime(lead.next_followup_at) : "—"}
+                          </td>
+                          <td className="py-2.5 pr-2">
+                            <Badge tone="amber">Returned</Badge>
+                            {why && (
+                              <span className="block text-xs text-slate-500 mt-0.5">
+                                Why it came back: {why}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-2 max-w-56">
+                            <span className="block text-xs text-slate-600 break-words">
+                              {h.note?.trim() ? h.note : "—"}
+                            </span>
+                          </td>
+                          <td className="py-2.5 whitespace-nowrap">
+                            <Link
+                              href={`/leads/${h.lead_id}`}
+                              className="inline-block rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
+                            >
+                              Log Contact
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {backToYou.length > 50 && (
+              <p className="text-xs text-slate-500 mt-2">
+                Showing 50 of {backToYou.length} returned leads — see History for the rest.
+              </p>
+            )}
+          </Card>
 
-      {rows.length === 0 ? (
-        <Card>
-          <EmptyState text="No handovers found for these filters." />
-        </Card>
-      ) : (
-        <Card className="p-0 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3 font-semibold">Lead</th>
-                <th className="px-4 py-3 font-semibold">Program</th>
-                <th className="px-4 py-3 font-semibold">Contact</th>
-                <th className="px-4 py-3 font-semibold">Previous Owner</th>
-                <th className="px-4 py-3 font-semibold">Reason</th>
-                <th className="px-4 py-3 font-semibold">Handed Over</th>
-                <th className="px-4 py-3 font-semibold">Status</th>
-                <th className="px-4 py-3 font-semibold">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map((h) => {
-                const lead = leadMap.get(h.lead_id);
-                const reason = reasonMap.get(h.lead_id);
-                return (
-                  <tr key={h.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3">
+          {/* Handed over today */}
+          <Card>
+            <h2 className="font-bold">Handed over today</h2>
+            {handedToday.length === 0 ? (
+              <EmptyState text="No handovers made today." />
+            ) : (
+              <ul className="divide-y mt-2">
+                {handedToday.slice(0, 25).map((h) => (
+                  <li key={h.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <span className="min-w-0">
                       <Link href={`/leads/${h.lead_id}`} className="font-semibold text-blue-600 hover:underline">
                         {h.lead_name}
                       </Link>
-                      {lead && (
-                        <p className="text-xs text-slate-500">
-                          {STAGE_LABELS_EN[lead.stage] ?? lead.stage}
-                        </p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">{h.program || "—"}</td>
-                    <td className="px-4 py-3">{lead?.mobile ?? "—"}</td>
-                    <td className="px-4 py-3">{h.from_officer || "—"}</td>
-                    <td className="px-4 py-3">{reason ?? "—"}</td>
-                    <td className="px-4 py-3 whitespace-nowrap">{fmtDate(h.handed_at)}</td>
-                    <td className="px-4 py-3">
-                      <Badge tone={h.status === "to_call" ? "blue" : "green"}>
-                        {h.status === "to_call" ? "To Call" : "Done"}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <Link href={`/leads/${h.lead_id}`} className="text-blue-600 font-semibold hover:underline">
-                        View
-                      </Link>
-                      <span className="mx-2 text-slate-300">|</span>
-                      <Link
-                        href={`/leads/${h.lead_id}`}
-                        className="inline-block rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
-                      >
-                        Call
-                      </Link>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </Card>
-      )}
+                      <span className="text-slate-500">
+                        {" "}→ {h.to_officer_name || "—"} · {fmtDateTime(h.handed_at)}
+                      </span>
+                    </span>
+                    <Badge tone={isReturned(h) ? "amber" : h.status === "to_call" ? "blue" : "green"}>
+                      {isReturned(h) ? "Returned" : h.status === "to_call" ? "To Call" : "Done"}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <StatBox label="To Call" value={toCall.length} tone="blue" />
+            <StatBox label="Waiting" value={waiting.length} tone="amber" />
+            <StatBox label="Admitted" value={admitted.length} tone="green" />
+            <StatBox label="Handed Back" value={handedBack.length} tone="slate" />
+            <StatBox label="Unassigned" value={unassigned.length} tone="red" />
+          </div>
+          <p className="text-xs text-slate-500">
+            Note: the handovers table stores To Call, Done and (after the proposal migration
+            20261226-handed-back-parity.sql) Handed Back. Admitted and Unassigned are derived
+            from the linked lead; the Reason column shows the stored reason when the
+            migration is applied, otherwise a reason guessed from the latest note. Returned
+            handovers are derived from the stored return reason or the hand-back note on the
+            lead&apos;s timeline until that migration is applied.
+          </p>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <p className="text-slate-500">
-          Showing {from} to {to} of {total} entries
-        </p>
-        <div className="flex items-center gap-2">
-          <span className="text-slate-500">Show</span>
-          {[10, 25, 50, 100].map((n) => (
-            <Link
-              key={n}
-              href={pageHref("/handovers", filterParams, { page: "1", per_page: String(n) })}
-              className={`rounded-lg px-2 py-1 font-semibold ${perPage === n ? "bg-blue-600 text-white" : "bg-white border border-slate-300"}`}
-            >
-              {n}
-            </Link>
-          ))}
-          <span className="text-slate-500">entries</span>
-        </div>
-        <div className="flex items-center gap-1">
-          <Link
-            href={pageHref("/handovers", filterParams, { page: String(Math.max(1, safePage - 1)), per_page: String(perPage) })}
-            aria-disabled={safePage <= 1}
-            className={`rounded-lg border px-3 py-1.5 font-semibold ${safePage <= 1 ? "pointer-events-none opacity-40 bg-white border-slate-300" : "bg-white border-slate-300"}`}
-          >
-            Previous
-          </Link>
-          <span className="px-2 text-slate-500">
-            Page {safePage} of {totalPages}
-          </span>
-          <Link
-            href={pageHref("/handovers", filterParams, { page: String(Math.min(totalPages, safePage + 1)), per_page: String(perPage) })}
-            aria-disabled={safePage >= totalPages}
-            className={`rounded-lg border px-3 py-1.5 font-semibold ${safePage >= totalPages ? "pointer-events-none opacity-40 bg-white border-slate-300" : "bg-white border-slate-300"}`}
-          >
-            Next
-          </Link>
-        </div>
-      </div>
+          <Card>
+            <form method="get" className="flex flex-wrap gap-2">
+              <input type="hidden" name="tab" value="history" />
+              <input
+                name="q"
+                defaultValue={q}
+                placeholder="Search by name, phone or email"
+                className="flex-1 min-w-44 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+              <select name="status" defaultValue={status} className={selectCls}>
+                {STATUS_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+              <select
+                name="reason"
+                defaultValue=""
+                disabled
+                title="Reason is not stored in the database, so this filter is unavailable."
+                className={`${selectCls} disabled:opacity-60`}
+              >
+                <option value="">All Reasons</option>
+                {REASON_OPTIONS.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+              </select>
+              <select name="source" defaultValue={source} className={selectCls}>
+                <option value="">All Sources</option>
+                <option value="web">Website</option>
+                <option value="facebook">Facebook</option>
+                <option value="walk_in">Walk-in</option>
+                <option value="referral">Referral</option>
+                <option value="phone">Phone Call</option>
+              </select>
+              <button type="submit" className="bg-blue-600 text-white font-bold rounded-xl px-4 py-2 text-sm">
+                Search
+              </button>
+              {(q || status || source) && (
+                <Link href="/handovers?tab=history" className="text-sm text-blue-600 font-semibold self-center">
+                  Reset
+                </Link>
+              )}
+            </form>
+            <p className="text-xs text-slate-500 mt-2">
+              The Reason filter is disabled: the handovers table has no reason column until
+              the proposal migration 20261226-handovers-parity.sql is applied, so reasons
+              cannot be filtered reliably yet. The Reason column below shows the stored
+              reason when available, otherwise a reason guessed from the latest note.
+            </p>
+          </Card>
+
+          {unmappedStatus && (
+            <Card>
+              <p className="text-sm text-amber-800">
+                No records: the status “{STATUS_OPTIONS.find((o) => o.value === status)?.label}”
+                has no matching value in the database. Handovers store To Call, Done and
+                (after the proposal migration) Handed Back.
+              </p>
+            </Card>
+          )}
+
+          {rows.length === 0 ? (
+            <Card>
+              <EmptyState text="No handovers found for these filters." />
+            </Card>
+          ) : (
+            <Card className="p-0 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                    <th className="px-4 py-3 font-semibold">Lead</th>
+                    <th className="px-4 py-3 font-semibold">Program</th>
+                    <th className="px-4 py-3 font-semibold">Contact</th>
+                    <th className="px-4 py-3 font-semibold">Previous Owner</th>
+                    <th className="px-4 py-3 font-semibold">Reason</th>
+                    <th className="px-4 py-3 font-semibold">Handed Over</th>
+                    <th className="px-4 py-3 font-semibold">Status</th>
+                    <th className="px-4 py-3 font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map((h) => {
+                    const lead = leadMap.get(h.lead_id);
+                    // Stored reason first (after the proposal migration),
+                    // otherwise the best-effort guess from the latest note.
+                    const reason = h.reason?.trim() ? h.reason : reasonMap.get(h.lead_id);
+                    const why = returnedReason(h);
+                    const returned = isReturned(h);
+                    const canMarkDone =
+                      h.status === "to_call" && (seeAll || h.to_officer_id === session.authId);
+                    const canHandBack =
+                      !readOnly &&
+                      h.status === "to_call" &&
+                      (seeAll || h.to_officer_id === session.authId);
+                    return (
+                      <tr key={h.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-3">
+                          <Link href={`/leads/${h.lead_id}`} className="font-semibold text-blue-600 hover:underline">
+                            {h.lead_name}
+                          </Link>
+                          {lead && (
+                            <p className="text-xs text-slate-500">
+                              {STAGE_LABELS_EN[lead.stage] ?? lead.stage}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">{h.program || "—"}</td>
+                        <td className="px-4 py-3">{lead?.mobile ?? "—"}</td>
+                        <td className="px-4 py-3">{h.from_officer || "—"}</td>
+                        <td className="px-4 py-3">
+                          {reason ?? "—"}
+                          {why && (
+                            <span className="block text-xs text-amber-700 mt-0.5">
+                              Came back: {why}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">{fmtDate(h.handed_at)}</td>
+                        <td className="px-4 py-3">
+                          <Badge tone={returned ? "amber" : h.status === "to_call" ? "blue" : "green"}>
+                            {returned ? "Returned" : h.status === "to_call" ? "To Call" : "Done"}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <Link href={`/leads/${h.lead_id}`} className="text-blue-600 font-semibold hover:underline">
+                            View
+                          </Link>
+                          <span className="mx-2 text-slate-300">|</span>
+                          <Link
+                            href={`/leads/${h.lead_id}`}
+                            className="inline-block rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
+                          >
+                            Call
+                          </Link>
+                          {canMarkDone && (
+                            <form action={markHandoverDone} className="inline-block ml-2">
+                              <input type="hidden" name="id" value={h.id} />
+                              <button
+                                type="submit"
+                                className="inline-block rounded-lg bg-green-600 px-3 py-1.5 text-xs font-bold text-white"
+                              >
+                                Mark done
+                              </button>
+                            </form>
+                          )}
+                          {canHandBack && (
+                            <form action={handBackHandover} className="inline-flex items-center gap-1 ml-2">
+                              <input type="hidden" name="handover_id" value={h.id} />
+                              <select
+                                name="reason"
+                                required
+                                defaultValue=""
+                                aria-label="Why the lead came back"
+                                title="Why it came back — required"
+                                className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs bg-white"
+                              >
+                                <option value="" disabled>Why it came back…</option>
+                                {HAND_BACK_REASONS.map((r) => (
+                                  <option key={r} value={r}>{r}</option>
+                                ))}
+                              </select>
+                              <button
+                                type="submit"
+                                className="inline-block rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white"
+                              >
+                                Hand back
+                              </button>
+                            </form>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </Card>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <p className="text-slate-500">
+              Showing {from} to {to} of {total} entries
+            </p>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-500">Show</span>
+              {[10, 25, 50, 100].map((n) => (
+                <Link
+                  key={n}
+                  href={pageHref("/handovers", { ...filterParams, tab: "history" }, { page: "1", per_page: String(n) })}
+                  className={`rounded-lg px-2 py-1 font-semibold ${perPage === n ? "bg-blue-600 text-white" : "bg-white border border-slate-300"}`}
+                >
+                  {n}
+                </Link>
+              ))}
+              <span className="text-slate-500">entries</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <Link
+                href={pageHref("/handovers", { ...filterParams, tab: "history" }, { page: String(Math.max(1, safePage - 1)), per_page: String(perPage) })}
+                aria-disabled={safePage <= 1}
+                className={`rounded-lg border px-3 py-1.5 font-semibold ${safePage <= 1 ? "pointer-events-none opacity-40 bg-white border-slate-300" : "bg-white border-slate-300"}`}
+              >
+                Previous
+              </Link>
+              <span className="px-2 text-slate-500">
+                Page {safePage} of {totalPages}
+              </span>
+              <Link
+                href={pageHref("/handovers", { ...filterParams, tab: "history" }, { page: String(Math.min(totalPages, safePage + 1)), per_page: String(perPage) })}
+                aria-disabled={safePage >= totalPages}
+                className={`rounded-lg border px-3 py-1.5 font-semibold ${safePage >= totalPages ? "pointer-events-none opacity-40 bg-white border-slate-300" : "bg-white border-slate-300"}`}
+              >
+                Next
+              </Link>
+            </div>
+          </div>
+        </>
+      )}
 
       {readOnly && (
         <p className="text-xs text-slate-500">You are viewing in read-only mode.</p>

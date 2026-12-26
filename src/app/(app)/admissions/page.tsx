@@ -74,6 +74,24 @@ export default async function AdmissionsPage({
     const { data: leadsRaw } = await supabase.from("leads").select("*").in("id", leadIds).limit(500);
     (leadsRaw ?? []).forEach((l) => leadById.set(l.id, l as Lead));
   }
+  // Education Counselor per admission = the counselor who handed the lead
+  // over (the handover's from_officer). Admissions store no counselor
+  // column; the latest handover for the lead is the record. A walk-in
+  // admitted at the front desk with no handover has no counselor to show.
+  const counselorByLead = new Map<string, string>();
+  if (leadIds.length > 0) {
+    const { data: handoversRaw } = await supabase
+      .from("handovers")
+      .select("lead_id, from_officer, handed_at")
+      .in("lead_id", leadIds)
+      .order("handed_at", { ascending: false })
+      .limit(500);
+    for (const h of (handoversRaw ?? []) as { lead_id: string; from_officer: string }[]) {
+      if (!counselorByLead.has(h.lead_id) && h.from_officer?.trim()) {
+        counselorByLead.set(h.lead_id, h.from_officer);
+      }
+    }
+  }
   if (campus) {
     admissions = admissions.filter((a) => {
       const lead = a.lead_id ? leadById.get(a.lead_id) : undefined;
@@ -94,10 +112,16 @@ export default async function AdmissionsPage({
   const fresh = admissions.filter((a) => a.type === "fresh").length;
   const referral = admissions.filter((a) => a.type === "referral").length;
   const walkIn = admissions.filter((a) => {
+    // Prefer the source recorded on the admission itself (handover vs
+    // walk-in at the front desk); rows pre-dating that column fall back to
+    // the lead's source, as before.
+    if (a.source) return a.source === "walk_in";
     const lead = a.lead_id ? leadById.get(a.lead_id) : undefined;
     return lead?.source === "walk_in";
   }).length;
-  // No counselor role exists in the system, so counselor admissions are 0.
+  // Counselor admissions are not counted separately: admissions store no
+  // counselor, so the per-admission counselor is shown in the table's
+  // Education Counselor column (from the handover) instead.
   const officerAdmissions = total;
   const counselorAdmissions = 0;
 
@@ -110,8 +134,9 @@ export default async function AdmissionsPage({
   const people: PersonRow[] = [...byPerson.entries()]
     .map(([name, achieved]) => ({
       name,
-      // Everyone in the target table is an admission officer — there is no
-      // counselor role in the system.
+      // Everyone in the target table is counted by who followed up the
+      // admission (followup_by) — the admitting officer, not the
+      // handing-over counselor.
       role: "Officer",
       target: MONTHLY_ADMISSION_TARGET,
       achieved,
@@ -238,7 +263,7 @@ export default async function AdmissionsPage({
           <div className="h-2 bg-slate-100 rounded-full mt-2 overflow-hidden">
             <div className="h-full bg-blue-600 rounded-full" style={{ width: `${progressPct(counselorAdmissions, COUNSELOR_TARGET_TOTAL)}%` }} />
           </div>
-          <p className="text-xs text-slate-500 mt-1">No counselor role exists in this system yet</p>
+          <p className="text-xs text-slate-500 mt-1">Counselor admissions are not counted separately yet — see the Education Counselor column per admission below</p>
         </Card>
         <Card>
           <p className="text-xs font-semibold text-slate-500">Total</p>
@@ -363,6 +388,7 @@ export default async function AdmissionsPage({
                   <th className="py-2 pr-2 font-semibold">Education Counselor</th>
                   <th className="py-2 pr-2 font-semibold">Referrer</th>
                   <th className="py-2 pr-2 font-semibold">Admission Fee</th>
+                  <th className="py-2 pr-2 font-semibold">Money breakdown</th>
                   <th className="py-2 font-semibold">Admitted At</th>
                 </tr>
               </thead>
@@ -381,9 +407,47 @@ export default async function AdmissionsPage({
                         <Badge tone={a.type === "fresh" ? "green" : "blue"}>{a.type === "fresh" ? "Fresh" : "Referral"}</Badge>
                       </td>
                       <td className="py-2.5 pr-2">{a.followup_by || "—"}</td>
-                      <td className="py-2.5 pr-2">—</td>
+                      <td className="py-2.5 pr-2">
+                        {a.lead_id ? (counselorByLead.get(a.lead_id) ?? "—") : "—"}
+                      </td>
                       <td className="py-2.5 pr-2">{a.type === "referral" && a.referred_by ? a.referred_by : "—"}</td>
                       <td className="py-2.5 pr-2 whitespace-nowrap">{fmtBDT(a.fee)}</td>
+                      <td className="py-2.5 pr-2">
+                        <details className="text-xs">
+                          <summary className="cursor-pointer font-semibold text-blue-600 hover:underline">
+                            Money breakdown
+                          </summary>
+                          <dl className="mt-1.5 space-y-0.5 text-slate-600">
+                            <div className="flex justify-between gap-3">
+                              <dt>Admission fee</dt>
+                              <dd className="font-semibold text-slate-900">{fmtBDT(a.fee)}</dd>
+                            </div>
+                            <div className="flex justify-between gap-3">
+                              <dt>Admission policy</dt>
+                              <dd>{a.admission_policy?.trim() ? a.admission_policy : "Not recorded yet"}</dd>
+                            </div>
+                            <div className="flex justify-between gap-3">
+                              <dt>Type</dt>
+                              <dd>{a.type === "fresh" ? "Fresh" : "Referral"}</dd>
+                            </div>
+                            <div className="flex justify-between gap-3">
+                              <dt>Admitted via</dt>
+                              <dd>{a.source === "walk_in" ? "Walk-in (on campus)" : a.source === "handover" ? "Handover" : "Not recorded yet"}</dd>
+                            </div>
+                            {a.type === "referral" && (
+                              <div className="flex justify-between gap-3">
+                                <dt>Referrer</dt>
+                                <dd>{a.referred_by || "—"}</dd>
+                              </div>
+                            )}
+                          </dl>
+                          <p className="text-slate-500 mt-1">
+                            Only the admission fee is recorded per admission. Amounts
+                            paid, balances and referrer payouts are not recorded
+                            anywhere yet, so they cannot be shown.
+                          </p>
+                        </details>
+                      </td>
                       <td className="py-2.5 whitespace-nowrap">{fmtDate(a.admitted_on)}</td>
                     </tr>
                   );
@@ -396,17 +460,21 @@ export default async function AdmissionsPage({
           <p className="text-xs text-slate-500 mt-2">Showing 50 of {admissions.length} admissions.</p>
         )}
         <p className="text-xs text-slate-500 mt-3">
-          Education Counselor shows “—”: admissions store no counselor, and
-          there is no counselor role in this system. Source comes from the
-          linked lead where one exists.
+          Education Counselor is the counselor who handed the lead over (the
+          handover&apos;s from_officer); a walk-in admitted at the front desk with
+          no handover shows “—”. Source comes from the linked lead where one exists.
+          Admission policy and admitted-via are recorded only after the proposal
+          migration 20261226-on-campus-admit.sql is applied — until then they show
+          “Not recorded yet” and the policy lives in the contact log.
         </p>
       </Card>
 
       <p className="text-xs text-slate-500">
         Notes: estimated incentive is {fmtBDT(INCENTIVE_PER_ADMISSION)} per admission (the same assumption as the dashboard) and
         is entirely &ldquo;not paid&rdquo; because no referrer or incentive payout is recorded anywhere. Admissions store no campus
-        or source, so the campus and walk-in figures come from the linked lead where one exists. There is no counselor role in
-        the system, so the Counselors card is 0. The per-person target is {MONTHLY_ADMISSION_TARGET} admissions per month.
+        or source, so the campus and walk-in figures come from the linked lead where one exists. The Counselors card is 0
+        because counselor admissions are not counted separately — the per-admission counselor is in the table&apos;s
+        Education Counselor column. The per-person target is {MONTHLY_ADMISSION_TARGET} admissions per month.
       </p>
     </div>
   );

@@ -35,7 +35,10 @@ const STAGE_OPTIONS: { value: LeadStage; label: string }[] = [
   { value: "hot_call", label: "Hot Call" },
   { value: "visit_scheduled", label: "Schedule Visit" },
   { value: "visited", label: "Visited" },
-  { value: "admitted", label: "Admission Confirmed" },
+  // No "admitted" here on purpose: Change Stage offers no admission-policy
+  // choice, so admitting is only via Log Contact → Physical Visit →
+  // Sudden Walk-in Visit → Admit (policy required). changeStageDetail
+  // rejects stage "admitted" server-side as well.
   { value: "rejected_lost", label: "Lost" },
 ];
 
@@ -47,6 +50,13 @@ const CAMPUSES = [
 
 function todayISO(): string {
   const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Tomorrow, for the Schedule Visit handover prefill (deep dive §3.3). */
+function tomorrowISO(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
@@ -144,22 +154,34 @@ function normalizeChannel(channel: Channel): ChannelValue {
 }
 
 /**
- * Outcomes — exactly the seven in DataBrandix screenshot 3, in that order.
+ * Outcomes — the seven in DataBrandix screenshot 3, in that order, plus
+ * the two from the Education Counselor deep dive (2026-12-26, §3.3).
  * Must match the OUTCOMES list in app/(app)/leads/[id]/actions.ts.
- * "Sudden Walk-in Visit" is disabled unless Channel is Physical Visit.
+ * "Sudden Walk-in Visit" and "One-to-one session (met in person)" are
+ * disabled unless Channel is Physical Visit; "No WhatsApp on this
+ * number" is disabled unless the channel is WhatsApp Call / WhatsApp
+ * Message. Counselors never see "Sudden Walk-in Visit" at all (it
+ * belongs to officer views) and never get the Physical Visit channel,
+ * so "One-to-one session" stays disabled for them.
  * Legacy outcomes "Call back later" / "Not Interested" were removed
- * 2026-12-26: the deep-dive spec lists no per-channel outcome values and
- * neither appears as a DataBrandix contact outcome in it (see actions.ts).
+ * 2026-12-26 (see actions.ts).
  * "Wrong number" uses the screenshot's lowercase-n casing.
  */
-const OUTCOME_OPTIONS: { value: string; needsPhysicalVisit?: boolean }[] = [
+const OUTCOME_OPTIONS: {
+  value: string;
+  needsPhysicalVisit?: boolean;
+  needsWhatsApp?: boolean;
+  officerOnly?: boolean;
+}[] = [
   { value: "Connected (talked)" },
-  { value: "Sudden Walk-in Visit", needsPhysicalVisit: true },
+  { value: "Sudden Walk-in Visit", needsPhysicalVisit: true, officerOnly: true },
+  { value: "One-to-one session (met in person)", needsPhysicalVisit: true },
   { value: "No answer" },
   { value: "Wrong number" },
   { value: "Switched off" },
   { value: "Unreachable" },
   { value: "Busy" },
+  { value: "No WhatsApp on this number", needsWhatsApp: true },
 ];
 
 /** Summary field label/placeholder per channel (screenshots 3–5). */
@@ -175,6 +197,17 @@ const SUMMARY_COPY: Record<ChannelValue, { label: string; placeholder: string }>
 /** Admission policies for Physical Visit → Admit (screenshot 4). Static:
  * fee_policies holds semester policies, not these three names (see actions.ts). */
 const ADMISSION_POLICIES = ["40% Waiver Policy", "Main Policy", "Sister Concern"] as const;
+
+/** "Info Sent Items" pills in More details (deep dive §3.3). Must match
+ *  INFO_SENT_ITEMS in app/(app)/leads/[id]/actions.ts. */
+const INFO_SENT_ITEMS = [
+  "Admission Form",
+  "Brochure",
+  "Class Schedule",
+  "Eligibility Info",
+  "Fee Structure",
+  "Scholarship Info",
+] as const;
 
 type ProspectValue = "positive" | "maybe" | "negative" | "declined";
 
@@ -338,6 +371,21 @@ function PreviousContactRow({ row }: { row: LogContactHistoryRow }) {
           <span className="text-slate-500">{parsed.summaryLabel}:</span> {parsed.summary}
         </p>
       )}
+      {parsed.whoCalled && (
+        <p className="mt-0.5 text-sm text-slate-700">
+          <span className="text-slate-500">Who called:</span> {parsed.whoCalled}
+        </p>
+      )}
+      {parsed.talkTime && (
+        <p className="mt-0.5 text-sm text-slate-700">
+          <span className="text-slate-500">Talk time:</span> {parsed.talkTime}
+        </p>
+      )}
+      {parsed.infoSentVia && (
+        <p className="mt-0.5 text-sm text-slate-700">
+          <span className="text-slate-500">Info Sent via:</span> {parsed.infoSentVia}
+        </p>
+      )}
       {parsed.infoSent && (
         <p className="mt-0.5 text-sm text-slate-700">
           <span className="text-slate-500">Info Sent Items:</span> {parsed.infoSent}
@@ -369,6 +417,9 @@ export function LogContactModal({
   leadStage,
   open,
   presetChannel,
+  officers,
+  canAdmit = true,
+  viewerRole,
   onClose,
 }: {
   leadId: string;
@@ -376,12 +427,28 @@ export function LogContactModal({
   leadStage?: LeadStage;
   open: boolean;
   presetChannel: Channel;
+  officers?: OfficerOption[];
+  /** Counselors cannot admit (DataBrandix counselor deep dive §3.5 —
+      the admit page 403s for that role). When false, the Physical Visit
+      → Admit option is hidden and the server rejects an admit anyway.
+      Defaults to true so older call sites keep working. */
+  canAdmit?: boolean;
+  /** Role of the current user (e.g. "counselor"). Counselors get no
+   *  Physical Visit channel and a restricted outcome list (deep dive
+   *  §3.3). Unknown roles behave as non-counselor. */
+  viewerRole?: string;
   onClose: () => void;
 }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(logContact, {
     ok: false,
   } as LeadDetailActionResult);
+  // Schedule Visit handover fields (amber Move box — the only handover
+  // path, deep dive §3.4). Filled when move is Schedule Visit.
+  const [handoverOfficer, setHandoverOfficer] = useState("");
+  const [handoverNote, setHandoverNote] = useState("");
+  // More details — Student Communication: Info Sent Items pills.
+  const [infoSentItems, setInfoSentItems] = useState<string[]>([]);
   const [channel, setChannel] = useState<ChannelValue>(normalizeChannel(presetChannel));
   const [outcome, setOutcome] = useState("");
   const [prospects, setProspects] = useState<ProspectValue>("positive");
@@ -403,7 +470,13 @@ export function LogContactModal({
   // Fresh state + previous contacts every time the modal opens.
   useEffect(() => {
     if (!open) return;
-    setChannel(normalizeChannel(presetChannel));
+    // Counselors have no Physical Visit channel: a preset of it falls
+    // back to Phone Call (no call site presets it — this is defensive).
+    setChannel(
+      viewerRole === "counselor" && normalizeChannel(presetChannel) === "physical_visit"
+        ? "phone_call"
+        : normalizeChannel(presetChannel)
+    );
     setOutcome("");
     setProspects("positive");
     setMove("stay");
@@ -415,6 +488,9 @@ export function LogContactModal({
     setVisitDate(todayISO());
     setVisitTime("11:00");
     setVisitCampus("");
+    setHandoverOfficer("");
+    setHandoverNote("");
+    setInfoSentItems([]);
     setContext(null);
     setContextError("");
     submittedRef.current = false;
@@ -428,11 +504,13 @@ export function LogContactModal({
     return () => {
       cancelled = true;
     };
-  }, [open, presetChannel, leadId]);
+  }, [open, presetChannel, leadId, viewerRole]);
 
   // Close on a successful save. The guard matters because the action state
   // survives the modal closing: without it, a stale ok=true would close
-  // the modal the moment it is opened again.
+  // the modal the moment it is opened again. Handover is NOT prompted
+  // here — it happens only via Log Contact → Schedule Visit (deep dive
+  // §3.4), so a save closes the modal like any other save.
   useEffect(() => {
     if (state.ok && open && submittedRef.current) {
       submittedRef.current = false;
@@ -442,20 +520,35 @@ export function LogContactModal({
   }, [state, open, onClose, router]);
 
   const isVisitFlow = channel === "physical_visit" && outcome === "Sudden Walk-in Visit";
+  const isCounselor = viewerRole === "counselor";
+  const isConnectedCall =
+    (channel === "phone_call" || channel === "whatsapp_call") && outcome === "Connected (talked)";
+  /** Amber-box Schedule Visit (not the visit-flow Reschedule). */
+  const isHandoverMove = move === "visit_scheduled" && !isVisitFlow;
+  const visibleChannels = CHANNEL_OPTIONS.filter(
+    (c) => !(isCounselor && c.value === "physical_visit")
+  );
+  const visibleOutcomes = OUTCOME_OPTIONS.filter((o) => !(isCounselor && o.officerOnly));
+  const handoverOfficers = (officers ?? []).filter((o) => o.role === "officer");
+  /** Save is blocked while Academic & Results is incomplete (§3.3). */
+  const academicBlocked = !!context && !context.academicComplete;
   const summaryCopy = SUMMARY_COPY[channel];
 
   // Drive the submitted `move` from the visit buttons while in the flow;
-  // leaving the flow falls back to the prospects-gated "stay".
+  // leaving the flow falls back to the prospects-gated "stay". Counselors
+  // cannot admit, so a stray "admit" selection falls back to "visited".
   useEffect(() => {
     if (isVisitFlow) {
+      const effectiveMove =
+        !canAdmit && visitMove === "admit" ? "visited" : visitMove;
       setMove(
-        visitMove === "visited" ? "visited" : visitMove === "admit" ? "admitted" : "visit_scheduled"
+        effectiveMove === "visited" ? "visited" : effectiveMove === "admit" ? "admitted" : "visit_scheduled"
       );
     } else if (move === "visited" || move === "admitted") {
       setMove("stay");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isVisitFlow, visitMove]);
+  }, [isVisitFlow, visitMove, canAdmit]);
 
   if (!open) return null;
 
@@ -480,6 +573,9 @@ export function LogContactModal({
           <input type="hidden" name="visit_date" value={visitDate} />
           <input type="hidden" name="visit_time" value={visitTime} />
           <input type="hidden" name="visit_campus" value={visitCampus} />
+          <input type="hidden" name="handover_officer_id" value={handoverOfficer} />
+          <input type="hidden" name="handover_note" value={handoverNote} />
+          <input type="hidden" name="info_sent_items" value={infoSentItems.join(", ")} />
 
           {/* Header: avatar, LOG CONTACT • N contacts, name, stage, last contact / lead age */}
           <div className="flex items-start gap-3 border-b border-slate-100 px-5 pb-4 pt-5">
@@ -522,6 +618,22 @@ export function LogContactModal({
 
           {/* Scrollable body */}
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-4">
+            {academicBlocked && context && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                <p className="text-sm font-bold text-red-800">
+                  Academic &amp; Results incomplete — Log Contact cannot be saved until it is complete.
+                </p>
+                <p className="mt-0.5 text-sm text-red-700">
+                  Missing: {context.missingAcademicFields.join(", ")}.
+                </p>
+                {context.qualificationTypeColumnMissing && (
+                  <p className="mt-1 text-xs text-red-700">
+                    Qualification type is not stored in the CRM yet — it needs the pending
+                    leads migration (supabase/migrations/20261226-add-lead-parity.sql).
+                  </p>
+                )}
+              </div>
+            )}
             <section>
               <div className="flex items-center gap-3">
                 <h3 className="text-xs font-bold tracking-wider text-slate-500">THIS CONTACT</h3>
@@ -542,8 +654,19 @@ export function LogContactModal({
                       onChange={(e) => {
                         const next = e.target.value as ChannelValue;
                         setChannel(next);
-                        // "Sudden Walk-in Visit" only exists for Physical Visit.
-                        if (next !== "physical_visit" && outcome === "Sudden Walk-in Visit") {
+                        // Outcomes tied to a channel are cleared when it changes.
+                        if (
+                          next !== "physical_visit" &&
+                          (outcome === "Sudden Walk-in Visit" ||
+                            outcome === "One-to-one session (met in person)")
+                        ) {
+                          setOutcome("");
+                        }
+                        if (
+                          next !== "whatsapp_call" &&
+                          next !== "whatsapp_message" &&
+                          outcome === "No WhatsApp on this number"
+                        ) {
                           setOutcome("");
                         }
                       }}
@@ -551,7 +674,7 @@ export function LogContactModal({
                       required
                     >
                       <option value="" disabled>-- Select channel --</option>
-                      {CHANNEL_OPTIONS.map((c) => (
+                      {visibleChannels.map((c) => (
                         <option key={c.value} value={c.value}>{c.label}</option>
                       ))}
                     </select>
@@ -573,11 +696,16 @@ export function LogContactModal({
                       required
                     >
                       <option value="" disabled>-- Select --</option>
-                      {OUTCOME_OPTIONS.map((o) => (
+                      {visibleOutcomes.map((o) => (
                         <option
                           key={o.value}
                           value={o.value}
-                          disabled={o.needsPhysicalVisit && channel !== "physical_visit"}
+                          disabled={
+                            (o.needsPhysicalVisit && channel !== "physical_visit") ||
+                            (o.needsWhatsApp &&
+                              channel !== "whatsapp_call" &&
+                              channel !== "whatsapp_message")
+                          }
                         >
                           {o.value}
                         </option>
@@ -595,6 +723,65 @@ export function LogContactModal({
                   )}
                 </div>
               </div>
+
+              {/* Connected call fields (deep dive §3.3): Who called + Talk time */}
+              {isConnectedCall && (
+                <div className="mt-4 rounded-xl border border-green-200 bg-green-50 p-4">
+                  <p>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-green-600 px-2.5 py-1 text-xs font-semibold text-white">
+                      <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                      Talked to student
+                    </span>
+                  </p>
+                  <div className="mt-3">
+                    <span className={labelCls}>Who called?</span>
+                    <div className="mt-1 flex flex-wrap gap-4">
+                      {(["Outbound", "Inbound"] as const).map((w) => (
+                        <label
+                          key={w}
+                          className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-slate-700"
+                        >
+                          <input
+                            type="radio"
+                            name="who_called"
+                            value={w}
+                            defaultChecked={w === "Outbound"}
+                            className="h-4 w-4 accent-green-600"
+                          />
+                          {w}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mt-3">
+                    <label className={labelCls} htmlFor="log-talk-minutes">Talk time *</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="log-talk-minutes"
+                        type="number"
+                        name="talk_minutes"
+                        min={0}
+                        max={180}
+                        required
+                        placeholder="Minutes"
+                        className={inputCls}
+                      />
+                      <span className="text-sm font-semibold text-slate-500">:</span>
+                      <input
+                        id="log-talk-seconds"
+                        type="number"
+                        name="talk_seconds"
+                        min={0}
+                        max={59}
+                        required
+                        placeholder="Seconds"
+                        className={inputCls}
+                      />
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">Up to 3 hours in total.</p>
+                  </div>
+                </div>
+              )}
 
               <div className="mt-4">
                 <label className={labelCls} htmlFor="log-summary">{summaryCopy.label}</label>
@@ -643,7 +830,9 @@ export function LogContactModal({
                     Move to stage
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    {VISIT_MOVE_OPTIONS.map((opt) => {
+                    {VISIT_MOVE_OPTIONS.filter(
+                      (opt) => canAdmit || opt.value !== "admit"
+                    ).map((opt) => {
                       const selected = visitMove === opt.value;
                       return (
                         <button
@@ -663,7 +852,14 @@ export function LogContactModal({
                       );
                     })}
                   </div>
-                  {visitMove === "admit" && (
+                  {!canAdmit && (
+                    <p className="mt-3 text-xs text-slate-600">
+                      Admission is an Admission Officer permission — your role
+                      cannot admit a student. Hand the lead over to an officer
+                      instead.
+                    </p>
+                  )}
+                  {canAdmit && visitMove === "admit" && (
                     <div className="mt-4 border-t border-dashed border-sky-300 pt-4">
                       <label className={labelCls} htmlFor="log-admission-policy">Admission Policy *</label>
                       <div className="relative">
@@ -754,7 +950,15 @@ export function LogContactModal({
                         key={opt.value}
                         type="button"
                         disabled={!allowed}
-                        onClick={() => setMove(opt.value)}
+                        onClick={() => {
+                          setMove(opt.value);
+                          // Schedule Visit is the handover: prefill
+                          // tomorrow at 11:00 AM (deep dive §3.3).
+                          if (opt.value === "visit_scheduled") {
+                            setVisitDate(tomorrowISO());
+                            setVisitTime("11:00");
+                          }
+                        }}
                         className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-semibold disabled:cursor-not-allowed ${
                           selected
                             ? "border-amber-500 bg-white text-slate-800 shadow-sm"
@@ -773,6 +977,87 @@ export function LogContactModal({
                   })}
                 </div>
                 <p className="mt-2.5 text-xs text-amber-800/80">{MOVE_HINTS[prospects]}</p>
+                {isHandoverMove && (
+                  <div className="mt-4 border-t border-dashed border-amber-300 pt-4">
+                    <p className="text-sm font-bold text-amber-800">
+                      Schedule Visit — hands the lead over to an Admission Officer
+                    </p>
+                    <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <div>
+                        <label className={labelCls} htmlFor="log-handover-visit-date">Visit Date *</label>
+                        <input
+                          id="log-handover-visit-date"
+                          type="date"
+                          value={visitDate}
+                          onChange={(e) => setVisitDate(e.target.value)}
+                          required
+                          className={inputCls}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls} htmlFor="log-handover-visit-time">Visit Time *</label>
+                        <input
+                          id="log-handover-visit-time"
+                          type="time"
+                          value={visitTime}
+                          onChange={(e) => setVisitTime(e.target.value)}
+                          required
+                          className={inputCls}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls} htmlFor="log-handover-visit-campus">Campus *</label>
+                        <select
+                          id="log-handover-visit-campus"
+                          value={visitCampus}
+                          onChange={(e) => setVisitCampus(e.target.value)}
+                          className={inputCls}
+                          required
+                        >
+                          <option value="" disabled>-- Select --</option>
+                          {CAMPUSES.map((c) => (
+                            <option key={c.value} value={c.value}>{c.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="mt-3">
+                      <label className={labelCls} htmlFor="log-handover-officer">Assign to Admission Officer *</label>
+                      <select
+                        id="log-handover-officer"
+                        value={handoverOfficer}
+                        onChange={(e) => setHandoverOfficer(e.target.value)}
+                        className={inputCls}
+                        required
+                      >
+                        <option value="" disabled>-- Select Officer --</option>
+                        {handoverOfficers.map((o) => (
+                          <option key={o.id} value={o.id}>{o.full_name}</option>
+                        ))}
+                      </select>
+                      {handoverOfficers.length === 0 && (
+                        <p className="mt-1 text-xs text-amber-800">
+                          No Admission Officers are available in this view — open the lead page to schedule a visit and hand over.
+                        </p>
+                      )}
+                    </div>
+                    <div className="mt-3">
+                      <label className={labelCls} htmlFor="log-handover-note">Note for the Admission Officer *</label>
+                      <textarea
+                        id="log-handover-note"
+                        rows={2}
+                        value={handoverNote}
+                        onChange={(e) => setHandoverNote(e.target.value)}
+                        required
+                        placeholder="Anything the receiving officer should know"
+                        className={inputCls}
+                      />
+                    </div>
+                    <p className="mt-3 text-xs text-slate-600">
+                      Saving hands this lead over to the chosen officer and books the visit with them.
+                    </p>
+                  </div>
+                )}
                 {move === "rejected_lost" && (
                   <div className="mt-3">
                     <label className={labelCls} htmlFor="log-lost-reason">Lost reason *</label>
@@ -849,18 +1134,63 @@ export function LogContactModal({
                   More details
                 </button>
                 {detailsOpen && (
-                  <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <label className={labelCls} htmlFor="log-duration">Call duration (minutes)</label>
-                    <input
-                      id="log-duration"
-                      type="number"
-                      name="duration"
-                      min={1}
-                      max={999}
-                      placeholder="e.g. 5"
-                      className={inputCls}
-                    />
-                    <p className="mt-1 text-xs text-slate-500">Optional — saved with this contact log.</p>
+                  <div className="mt-3 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    {/* Student Communication (deep dive §3.3) */}
+                    <div>
+                      <span className={labelCls}>Student Communication</span>
+                      <div className="mt-1 flex flex-wrap gap-4">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-slate-700">
+                          <input type="checkbox" name="info_via_whatsapp" className="h-4 w-4 accent-blue-600" />
+                          Info Sent via WhatsApp
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-slate-700">
+                          <input type="checkbox" name="info_via_email" className="h-4 w-4 accent-blue-600" />
+                          Info Sent via Email
+                        </label>
+                      </div>
+                      <div className="mt-2">
+                        <span className="block text-sm font-semibold">Info Sent Items</span>
+                        <div className="mt-1.5 flex flex-wrap gap-2">
+                          {INFO_SENT_ITEMS.map((item) => {
+                            const selected = infoSentItems.includes(item);
+                            return (
+                              <button
+                                key={item}
+                                type="button"
+                                onClick={() =>
+                                  setInfoSentItems((prev) =>
+                                    prev.includes(item)
+                                      ? prev.filter((i) => i !== item)
+                                      : [...prev, item]
+                                  )
+                                }
+                                className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                                  selected
+                                    ? "border-blue-600 bg-blue-50 text-blue-700"
+                                    : "border-slate-300 bg-white text-slate-600"
+                                }`}
+                                aria-pressed={selected}
+                              >
+                                {item}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                    <div>
+                      <label className={labelCls} htmlFor="log-duration">Call duration (minutes)</label>
+                      <input
+                        id="log-duration"
+                        type="number"
+                        name="duration"
+                        min={1}
+                        max={999}
+                        placeholder="e.g. 5"
+                        className={inputCls}
+                      />
+                      <p className="mt-1 text-xs text-slate-500">Optional — saved with this contact log.</p>
+                    </div>
                   </div>
                 )}
               </div>
@@ -914,7 +1244,12 @@ export function LogContactModal({
             <button type="button" onClick={onClose} className={btnGhost}>
               Close
             </button>
-            <button type="submit" disabled={pending} className={btnBlue + " disabled:opacity-60"}>
+            <button
+              type="submit"
+              disabled={pending || academicBlocked}
+              title={academicBlocked ? "Academic & Results is incomplete — Log Contact cannot be saved yet" : undefined}
+              className={btnBlue + " disabled:opacity-60"}
+            >
               <Icon d={CHECK_D} className="h-4 w-4" />
               {pending ? "Saving..." : "Save"}
             </button>
@@ -932,6 +1267,9 @@ export function LogContactModal({
 export interface OfficerOption {
   id: string;
   full_name: string;
+  /** profiles role ('officer' | 'coordinator' | 'super_admin'). Needed to
+   *  filter the handover list to Admission Officers (role 'officer'). */
+  role?: string;
 }
 
 export function LeadDetailActions({

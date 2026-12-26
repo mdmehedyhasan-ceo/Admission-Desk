@@ -14,7 +14,7 @@ export interface SetRoleResult {
  * Change an employee's role. Super Admin only (matches the existing RLS
  * rule 'Only Super Admin can change roles').
  *
- * - Built-in role key (super_admin / coordinator / officer / viewer):
+ * - Built-in role key (super_admin / coordinator / officer / counselor / viewer):
  *   sets profiles.role to the key and clears profiles.role_id.
  * - Custom role id (a row in the `roles` table, once the Roles & Access
  *   migration is live): sets profiles.role_id to the id and keeps

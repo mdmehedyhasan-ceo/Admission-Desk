@@ -127,6 +127,18 @@ export const LOST_REASONS = [
   "Other",
 ];
 
+/** Reasons a lead comes back — the "Why it came back" input for the
+ *  handed-back flow (DataBrandix counselor deep dive 2026-12-26, §3.4).
+ *  Lives here (not in handovers/actions.ts) because "use server" files
+ *  may only export async functions. */
+export const HAND_BACK_REASONS = [
+  "No Show — student did not come",
+  "Came but not admitted",
+  "Student asked for more time",
+  "Not reachable after visit",
+  "Other",
+] as const;
+
 export const VISIT_STATUSES = [
   { value: "upcoming", label: "Upcoming" },
   { value: "due", label: "Due Today" },
@@ -142,6 +154,7 @@ export const ROLE_LABELS: Record<string, string> = {
   super_admin: "Super Admin",
   coordinator: "Coordinator",
   officer: "Admission Officer",
+  counselor: "Education Counselor (Telecommunication Officer)",
   viewer: "Viewer",
 };
 

@@ -51,6 +51,7 @@ export async function saveRole(formData: FormData) {
     roleId === "super_admin" ||
     roleId === "coordinator" ||
     roleId === "officer" ||
+    roleId === "counselor" ||
     roleId === "viewer"
   ) {
     // Built-in: only name/description may change; the matrix is a system default.
