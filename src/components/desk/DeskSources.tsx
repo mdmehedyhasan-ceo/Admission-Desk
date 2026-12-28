@@ -10,6 +10,7 @@ import {
   fmtRate,
   type DeskProps,
 } from "./deskShared";
+import { programShortCode } from "@/lib/programs";
 
 /**
  * §6 — Where admissions come from.
@@ -97,7 +98,7 @@ export default async function DeskSources({ session, teamScope, sp, member }: De
   }
 
   const groupKey = (l: SourceLead): string => {
-    if (tab === "program") return (l.program ?? "").trim() || "Not set";
+    if (tab === "program") return programShortCode(l.program ?? "") || "Not set";
     if (tab === "campus") return l.campus ? capitalize(l.campus) : "Not set";
     return capitalize((l.source ?? "").replace("_", " ")) || "Not set";
   };

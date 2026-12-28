@@ -12,6 +12,7 @@ import {
   btnGhost,
 } from "@/components/ui";
 import { SOURCE_LABELS, STAGE_LABELS, STAGES } from "@/lib/constants";
+import { programLabel } from "@/lib/programs";
 import type { LeadStage, LeadSource } from "@/lib/types";
 import { escapeLike } from "../../deals/deal-lib";
 
@@ -270,7 +271,8 @@ export default async function LeadReportPage({
               <tbody>
                 {byProgram.map((r) => (
                   <tr key={r.key} className="border-t border-slate-100">
-                    <td className="px-3 py-3 font-semibold text-slate-900">{r.key}</td>
+                    {/* Individual report: full program name, not the short code. */}
+                    <td className="px-3 py-3 font-semibold text-slate-900">{programLabel(r.key, "full")}</td>
                     <td className="px-3 py-3 text-right">{r.count}</td>
                   </tr>
                 ))}

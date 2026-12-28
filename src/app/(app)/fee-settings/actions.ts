@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite } from "@/lib/auth";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 const SEMESTERS = ["Spring", "Summer", "Fall"];
 const LEVELS = ["Undergraduate", "Postgraduate"];
@@ -41,6 +42,11 @@ export async function createPolicy(formData: FormData) {
     status: "Active",
     created_by: session.authId,
   });
+  await logActivity(supabase, session, {
+    panel: PANELS.fee_settings,
+    action: "fee_policy_changed",
+    detail: `Fee policy created: ${name} (${semester} ${year}).`,
+  });
   revalidatePath("/fee-settings");
 }
 
@@ -74,6 +80,11 @@ export async function updatePolicy(formData: FormData) {
       status,
     })
     .eq("id", id);
+  await logActivity(supabase, session, {
+    panel: PANELS.fee_settings,
+    action: "fee_policy_changed",
+    detail: `Fee policy updated: ${name} (${semester} ${year}, ${status}).`,
+  });
   revalidatePath("/fee-settings");
 }
 
@@ -86,7 +97,17 @@ export async function setPolicyStatus(formData: FormData) {
   if (!id || (status !== "Active" && status !== "Inactive")) return;
 
   const supabase = await createServerSupabase();
+  const { data: policy } = await supabase
+    .from("fee_policies")
+    .select("id, name")
+    .eq("id", id)
+    .maybeSingle();
   await supabase.from("fee_policies").update({ status }).eq("id", id);
+  await logActivity(supabase, session, {
+    panel: PANELS.fee_settings,
+    action: "fee_policy_changed",
+    detail: `Fee policy ${policy?.name || id} set to ${status}.`,
+  });
   revalidatePath("/fee-settings");
 }
 
@@ -129,6 +150,11 @@ export async function clonePolicy(formData: FormData) {
       .from("fee_rates")
       .insert(rates.map((r) => ({ ...r, policy_id: created.id })));
   }
+  await logActivity(supabase, session, {
+    panel: PANELS.fee_settings,
+    action: "fee_policy_changed",
+    detail: `Fee policy cloned: ${policy.name} → ${policy.name} (Copy)${rates ? ` (${rates.length} rates copied)` : ""}.`,
+  });
   revalidatePath("/fee-settings");
 }
 
@@ -140,7 +166,17 @@ export async function deletePolicy(formData: FormData) {
   if (!id) return;
 
   const supabase = await createServerSupabase();
+  const { data: policy } = await supabase
+    .from("fee_policies")
+    .select("id, name")
+    .eq("id", id)
+    .maybeSingle();
   await supabase.from("fee_policies").delete().eq("id", id);
+  await logActivity(supabase, session, {
+    panel: PANELS.fee_settings,
+    action: "fee_policy_changed",
+    detail: `Fee policy deleted: ${policy?.name || id}.`,
+  });
   revalidatePath("/fee-settings");
 }
 
@@ -164,6 +200,11 @@ export async function createRate(formData: FormData) {
     registration_fee: parseMoney(formData.get("registration_fee")),
     per_credit_fee: parseMoney(formData.get("per_credit_fee")),
   });
+  await logActivity(supabase, session, {
+    panel: PANELS.fee_settings,
+    action: "fee_rate_changed",
+    detail: `Fee rate added: ${program} (${level}).`,
+  });
   revalidatePath(policyPath("program-rates"));
 }
 
@@ -175,6 +216,16 @@ export async function deleteRate(formData: FormData) {
   if (!id) return;
 
   const supabase = await createServerSupabase();
+  const { data: rate } = await supabase
+    .from("fee_rates")
+    .select("id, program, level")
+    .eq("id", id)
+    .maybeSingle();
   await supabase.from("fee_rates").delete().eq("id", id);
+  await logActivity(supabase, session, {
+    panel: PANELS.fee_settings,
+    action: "fee_rate_changed",
+    detail: `Fee rate deleted: ${rate?.program || id} (${rate?.level || "—"}).`,
+  });
   revalidatePath(policyPath("program-rates"));
 }

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite } from "@/lib/auth";
 import { canAdmit } from "@/lib/can-admit";
+import { fetchTeamMembers, teamMemberOptionValue } from "@/lib/team-members";
 import { Card, EmptyState } from "@/components/ui";
 import { SOURCE_LABELS } from "@/lib/constants";
 import { STAGE_EN_LABELS } from "./stage-labels";
@@ -11,6 +12,7 @@ import { ActivityTimeline } from "./timeline";
 import { MarketingConsentCard } from "./marketing-consent";
 import { AdmissionJourneyCard } from "@/components/leads/AdmissionJourneyCard";
 import { CounselingPanel, type SavedQuote } from "@/components/leads/CounselingPanel";
+import { dbRowToFeeRateRow } from "@/lib/course-fees";
 import { StudentContactEditCard } from "@/components/leads/StudentContactEditCard";
 import { AcademicDetailsEditCard } from "@/components/leads/AcademicDetailsEditCard";
 import { CareerUniversityCard } from "@/components/leads/CareerUniversityCard";
@@ -134,6 +136,13 @@ export default async function LeadDetailPage({
     .in("role", ["officer", "coordinator", "super_admin"])
     .order("full_name");
 
+  /* Owner / Added By pickers (2026-12-28): ALL Active employees from
+     the directory via fetchTeamMembers() — including employees with no
+     CRM login yet, who are selectable in the roster sense. The
+     profiles_public list above stays for the Log Contact handover
+     picker, which needs login accounts. */
+  const teamMembers = await fetchTeamMembers();
+
   /* Career & University answers live in the proposal-only table
      lead_career_answers (20261227-lead-career-answers.sql, NOT run):
      a missing table returns an error here, so the card shows its
@@ -172,6 +181,16 @@ export default async function LeadDetailPage({
     .order("created_at", { ascending: false });
   const quotesTableMissing = Boolean(quotesError);
 
+  /* ---- Course Fee Generator data (2026-12-28) ----
+     fee_rate_rows lives in the proposal-only course-fee migration
+     (NOT run yet): a missing table returns an error here, so the
+     Counseling Panel's engine preview stays on the old computeFees
+     path instead of crashing the page. */
+  const { data: feeRateRows, error: feeRateRowsError } = await supabase
+    .from("fee_rate_rows")
+    .select("*");
+  const feeRateRowsMissing = Boolean(feeRateRowsError);
+
   const allNotes = notes ?? [];
   const writable = canWrite(session);
   const isAdmin = role === "super_admin" || role === "coordinator";
@@ -180,6 +199,16 @@ export default async function LeadDetailPage({
   /* ---- People ---- */
   const owner = (officers ?? []).find((o) => o.id === lead.owner_id);
   const ownerRole = owner ? ROLE_LABELS[owner.role] ?? owner.role : null;
+  /* Roster owner (2026-12-28): when the lead was assigned to an
+     employee with no login, owner_id is NULL and owner_employee_id
+     links the roster row. owner_name is still the display source of
+     truth; the roster row is only the fallback for role/designation
+     and for pre-selecting the edit form. */
+  const ownerEmployeeId =
+    ("owner_employee_id" in lead ? (lead.owner_employee_id as string | null) : null) ?? null;
+  const ownerMember = ownerEmployeeId
+    ? teamMembers.find((m) => m.employeeId === ownerEmployeeId)
+    : undefined;
   /* Guardian / WhatsApp / referrer-name columns exist only after the
      proposal migrations run (20261225 §1, 20261226-add-lead-parity,
      20261226-lead-detail-parity §2) — read them best-effort from the
@@ -195,6 +224,10 @@ export default async function LeadDetailPage({
     hsc_gpa?: number | null;
     diploma_cgpa?: number | null;
     diploma_technology?: string | null;
+    owner_employee_id?: string | null;
+    added_by_id?: string | null;
+    added_by_name?: string | null;
+    added_by_employee_id?: string | null;
   };
   /* The proposal-only academic columns exist only after the pending
      migrations run — select("*") simply omits missing columns, so the
@@ -204,6 +237,24 @@ export default async function LeadDetailPage({
     leadExtra.referrer_name?.trim() ||
     (admission?.referred_by?.trim() ? admission.referred_by.trim() : "") ||
     "--";
+
+  /* Added By (2026-12-28): stored in added_by_name once its columns
+     exist (20261226-add-lead-parity.sql + 20261228-lead-owner-employee.
+     sql). Before that, the creator is only the author of the FIRST
+     lead_notes row — the earliest note, i.e. the last row of this
+     newest-first list. */
+  const earliestNote = allNotes.length > 0 ? allNotes[allNotes.length - 1] : null;
+  const addedByName =
+    leadExtra.added_by_name?.trim() || earliestNote?.author_name?.trim() || "";
+  const addedByMember =
+    (leadExtra.added_by_employee_id
+      ? teamMembers.find((m) => m.employeeId === leadExtra.added_by_employee_id)
+      : undefined) ??
+    (leadExtra.added_by_id
+      ? teamMembers.find((m) => m.authId === leadExtra.added_by_id)
+      : undefined) ??
+    (addedByName ? teamMembers.find((m) => m.name === addedByName) : undefined);
+  const addedByValue = addedByMember ? teamMemberOptionValue(addedByMember) : "";
 
   /* ---- Status / stage ---- */
   const isLost = lead.stage === "rejected_lost";
@@ -243,15 +294,25 @@ export default async function LeadDetailPage({
   return (
     <div className="space-y-4">
       {/* Header: name + breadcrumb */}
-      <div>
-        <h1 className="text-xl font-bold leading-tight text-slate-900">{lead.name}</h1>
-        <p className="text-sm text-slate-500 mt-0.5 flex items-center gap-1 min-w-0">
-          <Link href="/desk" className="hover:text-blue-600 shrink-0">Home</Link>
-          <span className="text-slate-300 shrink-0">•</span>
-          <Link href="/leads" className="hover:text-blue-600 shrink-0">Admission Lead Contact</Link>
-          <span className="text-slate-300 shrink-0">•</span>
-          <span className="truncate">{lead.name}</span>
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold leading-tight text-slate-900">{lead.name}</h1>
+          <p className="text-sm text-slate-500 mt-0.5 flex items-center gap-1 min-w-0">
+            <Link href="/desk" className="hover:text-blue-600 shrink-0">Home</Link>
+            <span className="text-slate-300 shrink-0">•</span>
+            <Link href="/leads" className="hover:text-blue-600 shrink-0">Admission Lead Contact</Link>
+            <span className="text-slate-300 shrink-0">•</span>
+            <span className="truncate">{lead.name}</span>
+          </p>
+        </div>
+        {/* Course Fee — opens the generator prefilled from this lead
+            (program / results / background; the rest stays editable). */}
+        <Link
+          href={`/leads/course-fee?leadId=${lead.id}`}
+          className="inline-flex items-center gap-1.5 bg-white border border-slate-300 font-semibold rounded-lg px-3.5 py-2 text-sm shrink-0 hover:bg-slate-50"
+        >
+          Course Fee
+        </Link>
       </div>
 
       {/* Tabs — counselors see only Profile, Activity, Email History,
@@ -295,6 +356,7 @@ export default async function LeadDetailPage({
         canAdmit={canAdmit(session)}
         viewerRole={role}
         officers={(officers ?? []).map((o) => ({ id: o.id, full_name: o.full_name, role: o.role }))}
+        teamMembers={teamMembers}
       />
 
       {tab === "profile" && (
@@ -345,6 +407,8 @@ export default async function LeadDetailPage({
               created_by_name: String(q.created_by_name ?? ""),
             }))}
             quotesTableMissing={quotesTableMissing}
+            feeRateRows={feeRateRowsMissing ? [] : (feeRateRows ?? []).map((r) => dbRowToFeeRateRow(r as Record<string, unknown>))}
+            feeRateRowsMissing={feeRateRowsMissing}
             writable={writable}
           />
 
@@ -375,8 +439,20 @@ export default async function LeadDetailPage({
                     ? { id: owner.id, full_name: owner.full_name, role: owner.role }
                     : null,
                   ownerRoleLabel: ownerRole,
+                  ownerEmployee: ownerMember
+                    ? {
+                        employeeId: ownerMember.employeeId ?? "",
+                        name: ownerMember.name,
+                        designation: ownerMember.designation,
+                        employeeCode: ownerMember.employeeCode,
+                        hasProfile: ownerMember.hasProfile,
+                      }
+                    : null,
+                  ownerEmployeeId,
+                  addedByName,
+                  addedByValue,
                 }}
-                officers={(officers ?? []).map((o) => ({ id: o.id, full_name: o.full_name, role: o.role }))}
+                teamMembers={teamMembers}
                 writable={writable}
                 isAdmin={isAdmin}
               />

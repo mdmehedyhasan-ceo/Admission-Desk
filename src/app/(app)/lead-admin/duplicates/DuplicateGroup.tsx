@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { programShortCode } from "@/lib/programs";
 
 interface DupLead {
   id: string;
@@ -68,7 +69,7 @@ export default function DuplicateGroup({
                 </td>
                 <td className="px-3 py-2.5">{l.mobile}</td>
                 <td className="px-3 py-2.5 text-slate-500">{l.email || "—"}</td>
-                <td className="px-3 py-2.5">{l.program || "—"}</td>
+                <td className="px-3 py-2.5">{l.program ? programShortCode(l.program) : "—"}</td>
                 <td className="px-3 py-2.5">{l.stage}</td>
                 <td className="px-3 py-2.5">{l.owner_name || "Unassigned"}</td>
                 <td className="px-3 py-2.5 text-slate-500">

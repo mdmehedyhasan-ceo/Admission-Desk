@@ -2,8 +2,10 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth";
 import { MODULES, requirePermission, type PermissionMatrix } from "@/lib/roles";
+import { logActivity, PANELS } from "@/lib/activity-log";
 import {
   createCustomRole,
   deleteCustomRole,
@@ -44,9 +46,11 @@ export async function saveRole(formData: FormData) {
   const description = String(formData.get("description") ?? "").trim();
   if (!name) fail("Role name is required.", roleId ? `/admin/roles/${roleId}` : "/admin/roles/new");
 
+  let detail = `Role saved: ${name}.`;
   if (!roleId) {
     const result = await createCustomRole({ name, description, matrix: matrixFromForm(formData) });
     if (!result.ok) fail(result.error ?? "Could not create the role.", "/admin/roles/new");
+    detail = `Role created: ${name}.`;
   } else if (
     roleId === "super_admin" ||
     roleId === "coordinator" ||
@@ -57,6 +61,7 @@ export async function saveRole(formData: FormData) {
     // Built-in: only name/description may change; the matrix is a system default.
     const result = await updateBuiltInRoleMeta(roleId, { name, description });
     if (!result.ok) fail(result.error ?? "Could not update the role.", `/admin/roles/${roleId}`);
+    detail = `Built-in role updated: ${name} (${roleId}).`;
   } else {
     const result = await updateCustomRole(roleId, {
       name,
@@ -64,7 +69,15 @@ export async function saveRole(formData: FormData) {
       matrix: matrixFromForm(formData),
     });
     if (!result.ok) fail(result.error ?? "Could not update the role.", `/admin/roles/${roleId}`);
+    detail = `Role updated: ${name}.`;
   }
+
+  const supabase = await createServerSupabase();
+  await logActivity(supabase, session, {
+    panel: PANELS.admin_roles,
+    action: "role_saved",
+    detail,
+  });
 
   revalidatePath("/admin/roles");
   redirect("/admin/roles");
@@ -84,6 +97,13 @@ export async function deleteRole(formData: FormData) {
 
   const result = await deleteCustomRole(roleId, reassignTo);
   if (!result.ok) fail(result.error ?? "Could not delete the role.", `/admin/roles/${roleId}`);
+
+  const supabase = await createServerSupabase();
+  await logActivity(supabase, session, {
+    panel: PANELS.admin_roles,
+    action: "role_deleted",
+    detail: `Role deleted: ${roleId}${reassignTo ? ` (members reassigned to ${reassignTo})` : ""}.`,
+  });
 
   revalidatePath("/admin/roles");
   redirect("/admin/roles");

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireRole } from "@/lib/auth";
 import { getBuiltInRole } from "@/lib/roles";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 export interface SetRoleResult {
   ok: boolean;
@@ -43,6 +44,16 @@ export async function setEmployeeRole(
 
   const supabase = await createServerSupabase();
 
+  // Old role + name for the activity log (best effort — the log helper
+  // never throws, so a failed lookup only costs the detail text).
+  const { data: employee } = await supabase
+    .from("profiles")
+    .select("id, full_name, role")
+    .eq("id", employeeId)
+    .single();
+  const employeeName = employee?.full_name ?? employeeId;
+  const oldRole = employee?.role ?? "—";
+
   if (builtin) {
     const { error } = await supabase
       .from("profiles")
@@ -58,6 +69,11 @@ export async function setEmployeeRole(
       }
       return { ok: false, error: "Could not change the role. Please try again." };
     }
+    await logActivity(supabase, session, {
+      panel: PANELS.admin_employees,
+      action: "role_changed",
+      detail: `Role changed for ${employeeName}: ${oldRole} → ${builtin.key}.`,
+    });
     revalidatePath("/admin/employees");
     return { ok: true };
   }
@@ -96,6 +112,11 @@ export async function setEmployeeRole(
     }
     return { ok: false, error: "Could not change the role. Please try again." };
   }
+  await logActivity(supabase, session, {
+    panel: PANELS.admin_employees,
+    action: "role_changed",
+    detail: `Role changed for ${employeeName}: ${oldRole} → ${customRole.name} (custom role).`,
+  });
   revalidatePath("/admin/employees");
   return { ok: true };
 }

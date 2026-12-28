@@ -8,6 +8,7 @@ import {
 } from "@/components/leads/log-contact-format";
 import { BadContactsFilterBar } from "@/components/leads/BadContactsFilterBar";
 import { BadContactsRowActions } from "@/components/leads/BadContactsRowActions";
+import { programShortCode } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -339,7 +340,7 @@ export default async function BadContactsPage({
                       </Link>
                       <div className="text-xs text-slate-500">{r.lead.mobile || "—"}</div>
                     </td>
-                    <td className="px-3 py-3">{r.lead.program || "—"}</td>
+                    <td className="px-3 py-3">{r.lead.program ? programShortCode(r.lead.program) : "—"}</td>
                     <td className="px-3 py-3">
                       <Pill tone="amber">⚠ {r.outcomeLabel}</Pill>
                     </td>

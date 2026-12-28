@@ -2,9 +2,11 @@
 
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { isValidMobile, isValidPassword, normaliseMobile } from "@/lib/format";
+import { getSessionUser } from "@/lib/auth";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 export interface ActionResult {
   ok: boolean;
@@ -75,7 +77,15 @@ export async function login(
   // to the email only if the id lookup finds nothing.
   const userId = signInData.user?.id;
   const accessToken = signInData.session?.access_token;
-  let profile: { approved: boolean } | null = null;
+  let profile: { approved: boolean; full_name?: string | null } | null = null;
+  // Token-carrying client for the login log below: the cookie-bound
+  // client may not yet carry the fresh session right after sign-in
+  // (see the profile-check comment above), so the log goes through the
+  // client that holds the access token explicitly.
+  // (Type-only fix 2026-12-28: bare `SupabaseClient` defaults to different
+  // generics than this supabase-js version's createClient() returns, so the
+  // assignment failed type-check. No runtime change.)
+  let authedClient: SupabaseClient<any, "public", "public", any, any> | null = null;
   if (userId && accessToken) {
     const authed = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -85,17 +95,18 @@ export async function login(
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       }
     );
+    authedClient = authed;
 
-    const lookupProfile = async (): Promise<{ approved: boolean } | null> => {
+    const lookupProfile = async (): Promise<{ approved: boolean; full_name?: string | null } | null> => {
       const { data } = await authed
         .from("profiles")
-        .select("approved")
+        .select("approved, full_name")
         .eq("id", userId)
         .single();
       if (data) return data;
       const { data: byEmail } = await authed
         .from("profiles")
-        .select("approved")
+        .select("approved, full_name")
         .eq("email", email)
         .single();
       return byEmail;
@@ -121,6 +132,17 @@ export async function login(
       error: "Your registration has not been approved yet. You will be able to log in once a Super Admin or Coordinator approves it.",
     };
   }
+
+  // Successful sign-in only — failed logins are NOT logged here (the
+  // RLS policy cannot accept writes from an unauthenticated caller,
+  // and the service-role path for that is deferred).
+  await logActivity(authedClient ?? supabase, null, {
+    panel: PANELS.auth,
+    action: "login",
+    detail: "Logged in.",
+    userId: userId ?? null,
+    username: profile.full_name ?? email,
+  });
 
   return { ok: true };
 }
@@ -201,6 +223,16 @@ export async function register(
 
 export async function logout() {
   const supabase = await createServerSupabase();
+  // Log BEFORE sign-out: afterwards the caller is unauthenticated and
+  // the insert would be rejected by RLS.
+  const session = await getSessionUser();
+  if (session) {
+    await logActivity(supabase, session, {
+      panel: PANELS.auth,
+      action: "logout",
+      detail: "Logged out.",
+    });
+  }
   await supabase.auth.signOut();
   redirect("/login");
 }

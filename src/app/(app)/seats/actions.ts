@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite } from "@/lib/auth";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 export async function createSeatBooking(formData: FormData) {
   const session = await requireUser();
@@ -26,6 +27,12 @@ export async function createSeatBooking(formData: FormData) {
     policy,
     booked_by: session.profile?.full_name ?? "",
   });
+  await logActivity(supabase, session, {
+    panel: PANELS.seats,
+    action: "seat_booked",
+    leadId,
+    detail: `Seat booked for ${leadName} (${program || "—"}): paid ৳${paid} of ৳${target} (${policy} policy).`,
+  });
   revalidatePath("/seats");
 }
 
@@ -37,10 +44,17 @@ export async function updateSeatBooking(formData: FormData) {
   const status = String(formData.get("status") ?? "");
   if (!id) return;
   const supabase = await createServerSupabase();
-  const { data: booking } = await supabase.from("seat_bookings").select("target_amount").eq("id", id).single();
+  const { data: booking } = await supabase.from("seat_bookings").select("target_amount, lead_id, lead_name").eq("id", id).single();
   const patch: Record<string, number | string> = { paid_amount: paid };
   if (status) patch.status = status;
   else if (booking && paid >= booking.target_amount) patch.status = "ready";
   await supabase.from("seat_bookings").update(patch).eq("id", id);
+  const resultingStatus = typeof patch.status === "string" ? patch.status : "unchanged";
+  await logActivity(supabase, session, {
+    panel: PANELS.seats,
+    action: "seat_booking_updated",
+    leadId: booking?.lead_id ?? null,
+    detail: `Seat booking updated for ${booking?.lead_name || "lead"}: paid ৳${paid}, status ${resultingStatus}${status ? "" : " (auto)"}.`,
+  });
   revalidatePath("/seats");
 }

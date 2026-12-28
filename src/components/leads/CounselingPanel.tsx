@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PROGRAMS } from "@/lib/constants";
+import { programShortCode } from "@/lib/programs";
 import { UNIVERSITY_USP, departmentUspFor } from "@/lib/usp";
 import {
   BOARD_WAIVER,
@@ -15,8 +16,8 @@ import {
   computeFees,
   findRate,
   money,
+  panelInputsToEngineInputs,
   programLevel,
-  programShortCode,
   type FairWaiverKey,
   type FeeCategory,
   type FeePolicyOption,
@@ -24,6 +25,12 @@ import {
   type GroupWaiverKey,
   type OtherWaiverKey,
 } from "@/lib/counseling-fees";
+import {
+  computeQuote,
+  matchRateRow,
+  QUOTA_OPTIONS,
+  type FeeRateRow as CourseFeeRateRow,
+} from "@/lib/course-fees";
 import { saveQuote, type CounselingActionResult } from "@/app/(app)/leads/[id]/counseling-actions";
 
 /* ------------------------------------------------------------------ */
@@ -36,6 +43,14 @@ import { saveQuote, type CounselingActionResult } from "@/app/(app)/leads/[id]/c
 /* "Save quote" button, into public.lead_quotes (proposal-only         */
 /* migration 20261227-lead-quotes.sql, NOT run — until it runs the     */
 /* save reports that it needs the migration).                          */
+/*                                                                     */
+/* Engine preview (2026-12-28): when the panel's inputs map cleanly   */
+/* onto the Course Fee Generator engine (Diploma background with both  */
+/* results entered, at most one percentage waiver, a policy selected), */
+/* Apply also runs matchRateRow + computeQuote against fee_rate_rows   */
+/* and the Fees block shows the full quote (total cost, monthly,       */
+/* semester-wise). When the mapping does not fit, the Fees block stays */
+/* on the old computeFees path and says exactly why.                   */
 /*                                                                     */
 /* Prefill: only the lead's stored program / program level are known   */
 /* (leads.program, leads.program_level). Qualification, SSC GPA and    */
@@ -120,6 +135,8 @@ export function CounselingPanel({
   feeTablesMissing,
   quotes,
   quotesTableMissing,
+  feeRateRows,
+  feeRateRowsMissing,
   writable,
 }: {
   leadId: string;
@@ -132,6 +149,10 @@ export function CounselingPanel({
   quotes: SavedQuote[];
   /** True when lead_quotes does not exist live yet. */
   quotesTableMissing: boolean;
+  /** Course-fee rate rows (public.fee_rate_rows) for the engine preview. */
+  feeRateRows: CourseFeeRateRow[];
+  /** True when fee_rate_rows does not exist live yet. */
+  feeRateRowsMissing: boolean;
   writable: boolean;
 }) {
   const router = useRouter();
@@ -178,6 +199,62 @@ export function CounselingPanel({
       }),
     [rate, feeCategory, fairWaiver, otherWaiver, groupWaiver, boardWaiver]
   );
+
+  /* ---- Course Fee Generator engine preview (2026-12-28) ----
+     When the panel's inputs map cleanly onto the engine (Diploma
+     background with both results entered, at most one percentage
+     waiver, a policy selected), Apply also runs matchRateRow +
+     computeQuote against fee_rate_rows and the Fees block below shows
+     the full quote (total cost, monthly, semester-wise). When the
+     mapping does not fit, engineUnavailableReason says why and the
+     Fees block stays on the old computeFees path. Saving still uses
+     the old saveQuote path — lead_quotes has no total-cost columns. */
+  const quotaOptions = useMemo(
+    () =>
+      (Array.isArray(QUOTA_OPTIONS) ? QUOTA_OPTIONS : []).map((o) =>
+        typeof o === "string"
+          ? { value: o, label: o }
+          : {
+              value: String((o as { value?: unknown }).value ?? (o as { label?: unknown }).label ?? ""),
+              label: String((o as { label?: unknown }).label ?? (o as { value?: unknown }).value ?? ""),
+            }
+      ),
+    []
+  );
+  const numOrNull = (v: string) => {
+    const n = Number(v);
+    return v.trim() === "" || !Number.isFinite(n) ? null : n;
+  };
+  const engineMapping = useMemo(
+    () =>
+      applied
+        ? panelInputsToEngineInputs({
+            program: selectedProgram,
+            qualification,
+            sscGpa: numOrNull(ssc),
+            diplomaCgpa: numOrNull(diploma),
+            shift,
+            feeCategory,
+            fairWaiver,
+            otherWaiver,
+            groupWaiver,
+            boardWaiver,
+            policySemester: selectedPolicy
+              ? `${selectedPolicy.semester}-${selectedPolicy.year}`
+              : null,
+            quotaOptions,
+          })
+        : { inputs: null, unavailableReason: null as string | null, notes: [] as string[] },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [applied, selectedProgram, qualification, ssc, diploma, shift, feeCategory, fairWaiver, otherWaiver, groupWaiver, boardWaiver, selectedPolicy, quotaOptions]
+  );
+  const engineQuote = useMemo(() => {
+    if (!engineMapping.inputs || feeRateRowsMissing) return null;
+    const row = matchRateRow(feeRateRows, engineMapping.inputs);
+    return row ? computeQuote(row, engineMapping.inputs) : null;
+  }, [engineMapping, feeRateRows, feeRateRowsMissing]);
+  const engineNoMatch =
+    applied && engineMapping.inputs && !feeRateRowsMissing && !engineQuote;
 
   const fairLabel =
     FAIR_WAIVERS.find((w) => w.key === fairWaiver)?.label ?? "No fair waiver";
@@ -537,7 +614,90 @@ export function CounselingPanel({
                 No rate for {shortCode} under {selectedPolicy.name} yet — add it in Fee Settings.
               </p>
             )}
-            {applied && computed.rateFound && (
+            {/* ---- Engine quote (Course Fee Generator) ---- */}
+            {applied && engineQuote && (
+              <>
+                <p className="text-xs font-semibold text-slate-700 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
+                  Full course-fee quote — from the fee rate rows (Course Fee Generator engine).
+                  {engineMapping.inputs &&
+                    ` Matched ${engineMapping.inputs.program} · Sum of Result ${engineMapping.inputs.resultSum} · ${engineMapping.inputs.background} · ${engineMapping.inputs.batch} · ${engineMapping.inputs.semester}.`}
+                </p>
+                <dl className="text-sm divide-y divide-slate-100">
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Admission fee</dt>
+                    <dd className="font-semibold text-slate-900">{money(engineQuote.admissionFee)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Per-credit fee (after scholarship)</dt>
+                    <dd className="font-semibold text-slate-900">{money(engineQuote.perCreditFee)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Regular Credit Fee</dt>
+                    <dd className="font-semibold text-slate-900">{money(engineQuote.regularCreditFee)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Tuition Fee (after result waiver)</dt>
+                    <dd className="font-semibold text-slate-900">{money(engineQuote.tuitionAfterWaiver)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Tuition Fee (after fair waiver)</dt>
+                    <dd className="font-semibold text-slate-900">{money(engineQuote.tuitionAfterFairWaiver)}</dd>
+                  </div>
+                  {engineQuote.fairWaiver > 0 && (
+                    <div className="flex justify-between gap-2 py-2">
+                      <dt className="text-slate-500">Admission Fair Waiver</dt>
+                      <dd className="font-semibold text-slate-900">− {money(engineQuote.fairWaiver)}</dd>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Monthly Fee</dt>
+                    <dd className="font-semibold text-slate-900">{money(engineQuote.monthlyFee)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Semester wise Fee</dt>
+                    <dd className="font-semibold text-slate-900">{money(engineQuote.semesterWiseFee)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Paid during admission</dt>
+                    <dd className="font-semibold text-slate-900">{money(engineQuote.paidAtAdmission)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Total Cost</dt>
+                    <dd className="font-bold text-slate-900">{money(engineQuote.totalCost)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 py-2">
+                    <dt className="text-slate-500">Total Cost (without admission)</dt>
+                    <dd className="font-semibold text-slate-900">{money(engineQuote.totalWithoutAdmission)}</dd>
+                  </div>
+                </dl>
+                {Array.isArray(engineQuote.warnings) && engineQuote.warnings.length > 0 && (
+                  <ul className="list-disc pl-5 space-y-1 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    {engineQuote.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+                {engineMapping.notes.map((n) => (
+                  <p key={n} className="text-xs text-slate-500">{n}</p>
+                ))}
+                <p className="text-xs text-slate-500">
+                  Full breakdown, payment chart and credit-transfer view:{" "}
+                  <a href={`/leads/course-fee?leadId=${leadId}`} className="text-blue-600 hover:underline font-semibold">
+                    open the Course Fee Generator for this lead
+                  </a>
+                  .
+                </p>
+              </>
+            )}
+            {engineNoMatch && (
+              <p className="text-sm text-slate-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                Not Match — no fee rate row matches these inputs in fee_rate_rows. The preview
+                below uses the old calculation instead.
+              </p>
+            )}
+            {/* ---- Old path (computeFees) — used when the engine preview
+                cannot run (see the note below for the exact reason). ---- */}
+            {applied && !engineQuote && computed.rateFound && (
               <dl className="text-sm divide-y divide-slate-100">
                 <div className="flex justify-between gap-2 py-2">
                   <dt className="text-slate-500">Admission fee</dt>
@@ -577,9 +737,22 @@ export function CounselingPanel({
                 </div>
               </dl>
             )}
-            {applied && computed.rateFound && (
+            {applied && !engineQuote && computed.rateFound && (
               <p className="text-xs text-slate-500">
                 Total programme cost is not shown: fee_rates has no total-credits column, so a total cannot be computed from Fee Settings alone. The SSC / Diploma values above are recorded on the quote only — result-band merit waivers are not computed, because fee_rates has no result-band column.
+              </p>
+            )}
+            {applied && !engineQuote && !feeRateRowsMissing && engineMapping.unavailableReason && (
+              <p className="text-xs text-slate-500">
+                Full course-fee quote unavailable: {engineMapping.unavailableReason}
+              </p>
+            )}
+            {applied && !engineQuote && feeRateRowsMissing && (
+              <p className="text-xs text-slate-500">
+                Full course-fee quote unavailable: the fee_rate_rows table does not exist yet
+                (proposal-only migrations 20261228-course-fee-rates.sql /
+                20261228-course-fee-rates-seed.sql, not run). The preview above uses the old
+                calculation instead.
               </p>
             )}
             {showPaymentOptions && applied && computed.rateFound && (

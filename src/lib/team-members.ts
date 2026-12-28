@@ -1,4 +1,15 @@
 import { createServerSupabase } from "./supabase/server";
+import type { TeamMember } from "./team-member-options";
+
+/** Re-exported so server code can keep importing the type from here. */
+export type { TeamMember } from "./team-member-options";
+export {
+  findTeamMember,
+  parseTeamMemberValue,
+  teamMemberLabel,
+  teamMemberOptionValue,
+  type ParsedTeamMemberValue,
+} from "./team-member-options";
 
 /**
  * Team-member data for the TL Admission Desk.
@@ -23,20 +34,15 @@ import { createServerSupabase } from "./supabase/server";
  * foreign-key embedding, so it works whether or not the FK is exposed.
  * If the directory table does not exist yet (migration not run), the
  * helper returns [] instead of crashing.
+ *
+ * NOTE: the TeamMember type and the pure option helpers live in
+ * ./team-member-options.ts (no server imports) because the lead-owner
+ * pickers in client components need them — importing this file from a
+ * client component would pull next/headers into the browser bundle.
  */
-export interface TeamMember {
-  /** profiles.id (= auth user id) when the employee has a CRM login; null otherwise. */
-  authId: string | null;
-  /** employees.full_name */
-  name: string;
-  employeeCode: string | null;
-  designation: string;
-  /** profiles.role when linked, else null. */
-  role: string | null;
-  hasProfile: boolean;
-}
 
 type EmployeeRow = {
+  id: string | null;
   employee_code: string | null;
   full_name: string | null;
   designation: string | null;
@@ -49,7 +55,7 @@ export async function fetchTeamMembers(): Promise<TeamMember[]> {
 
   const { data: employees, error } = await supabase
     .from("employees")
-    .select("employee_code, full_name, designation, profile_id")
+    .select("id, employee_code, full_name, designation, profile_id")
     .eq("status", "Active")
     .order("employee_code", { ascending: true });
 
@@ -75,6 +81,7 @@ export async function fetchTeamMembers(): Promise<TeamMember[]> {
   }
 
   return rows.map((e) => ({
+    employeeId: e.id ?? null,
     authId: e.profile_id ?? null,
     name: e.full_name ?? "",
     employeeCode: e.employee_code ?? null,

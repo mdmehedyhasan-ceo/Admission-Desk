@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireRole, canWrite } from "@/lib/auth";
 import { phoneDedupeKey, normaliseMobile, isValidMobile } from "@/lib/format";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 export interface ImportResult {
   ok: boolean;
@@ -79,6 +80,12 @@ export async function importLeads(
     const { error } = await supabase.from("leads").insert(toInsert);
     if (error) return { ok: false, error: "Import failed: " + error.message };
   }
+
+  await logActivity(supabase, session, {
+    panel: PANELS.import,
+    action: "import_completed",
+    detail: `CSV import completed: ${toInsert.length} inserted, ${skipped} skipped.`,
+  });
 
   revalidatePath("/leads");
   return { ok: true, inserted: toInsert.length, skipped };

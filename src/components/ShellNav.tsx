@@ -11,6 +11,9 @@ export interface NavItem {
   href: string;
   label: string;
   icon?: string;
+  /** Shown only to Super Admins (e.g. /admin/* pages the middleware
+      already gates to Super Admin only). */
+  superAdminOnly?: boolean;
 }
 
 /** Admission Lead group items, in DataBrandix order. */
@@ -44,6 +47,7 @@ const ADMISSION_LEAD_ITEMS: NavItem[] = [
   { href: "/sms-campaigns", label: "SMS Campaigns" },
   { href: "/email-campaigns", label: "Email Campaigns" },
   { href: "/fee-settings", label: "Fee Settings" },
+  { href: "/leads/course-fee", label: "Course Fee Generator" },
 ];
 
 /** Top-level sidebar links, in DataBrandix order. */
@@ -74,6 +78,7 @@ const SIDEBAR_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
       { href: "/lead-admin/sources", label: "Lead Source" },
       { href: "/lead-admin/custom-fields", label: "Manage Custom Fields" },
       { href: "/lead-admin/labels", label: "Lead Label" },
+      { href: "/lead-admin/programs", label: "Programs" },
       { href: "/lead-admin/import", label: "Lead Import" },
       { href: "/lead-admin/duplicates", label: "Lead Duplicate" },
     ],
@@ -144,6 +149,7 @@ const SIDEBAR_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
       { href: "/monitor/reports", label: "Reports" },
       { href: "/monitor/live-requests", label: "Live Support Requests" },
       { href: "/monitor/live-chat", label: "Live Support Chat" },
+      { href: "/admin/activity-log", label: "Activity Log", superAdminOnly: true },
     ],
   },
   {
@@ -342,7 +348,9 @@ export default function ShellNav({
                 </span>
               </button>
               {openGroups[group.id] &&
-                group.items.map((item) => (
+                group.items
+                  .filter((item) => !item.superAdminOnly || role === "super_admin")
+                  .map((item) => (
                   <Link
                     key={item.href}
                     href={item.href}

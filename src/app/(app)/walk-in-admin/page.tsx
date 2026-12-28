@@ -19,6 +19,7 @@ import {
   type WalkinStatus,
 } from "../walk-in/helpers";
 import type { Visit } from "@/lib/types";
+import { programShortCode } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -286,7 +287,7 @@ export default async function WalkInAdminPage({
                         v.lead_name
                       )}
                     </td>
-                    <td className="py-2.5 pr-2">{leadMap.get(v.lead_id)?.program || "—"}</td>
+                    <td className="py-2.5 pr-2">{programShortCode(leadMap.get(v.lead_id)?.program ?? "") || "—"}</td>
                     <td className="py-2.5 pr-2">{CAMPUS_EN[v.campus] ?? v.campus}</td>
                     <td className="py-2.5 pr-2 whitespace-nowrap">{fmtDateTime(v.scheduled_for)}</td>
                     <td className="py-2.5 pr-2">{v.assigned_officer_name || "—"}</td>

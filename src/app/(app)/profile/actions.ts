@@ -3,6 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth";
+import { logActivity } from "@/lib/activity-log";
+
+/** No PANELS key exists for Profile yet — stored verbatim. */
+const PROFILE_PANEL = "Profile";
 
 export async function updateProfile(formData: FormData) {
   const session = await requireUser();
@@ -16,6 +20,11 @@ export async function updateProfile(formData: FormData) {
     .from("profiles")
     .update({ full_name: fullName, designation, department, dob })
     .eq("id", session.authId);
+  await logActivity(supabase, session, {
+    panel: PROFILE_PANEL,
+    action: "profile_updated",
+    detail: `Profile updated: ${fullName}${designation ? ` (${designation})` : ""}.`,
+  });
   revalidatePath("/profile");
 }
 

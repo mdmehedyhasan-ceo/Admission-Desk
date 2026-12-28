@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { PROGRAMS } from "@/lib/constants";
+import { programShortCode } from "@/lib/programs";
 import { STAGE_FILTER_OPTIONS } from "./StagePill";
 
 export interface OfficerOption {
@@ -88,7 +89,7 @@ export function LeadsFilterForm({
           <select id="leads-program" name="program" defaultValue={values.program} className={selectCls}>
             <option value="">All Programs</option>
             {PROGRAMS.map((p) => (
-              <option key={p} value={p}>{p}</option>
+              <option key={p} value={p}>{programShortCode(p)}</option>
             ))}
           </select>
         </div>

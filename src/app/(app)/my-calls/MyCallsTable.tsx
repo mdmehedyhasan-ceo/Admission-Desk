@@ -6,6 +6,7 @@ import { StagePill } from "@/components/leads/StagePill";
 import { LogContactModal } from "@/components/leads/LogContactModal";
 import { formatDate, formatDateTime } from "@/components/leads/format";
 import type { LeadStage } from "@/lib/types";
+import { programShortCode } from "@/lib/programs";
 
 export interface MyCallRow {
   id: string;
@@ -76,7 +77,7 @@ export function MyCallsTable({
                   >
                     {r.name}
                   </Link>
-                  <p className="text-slate-500 mt-0.5">{r.program || "—"}</p>
+                  <p className="text-slate-500 mt-0.5">{r.program ? programShortCode(r.program) : "—"}</p>
                   <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
                     <span>👤 Officer: {r.ownerName || "Unassigned"}</span>
                     <span>📣 {SOURCE_LABELS[r.source] ?? r.source}</span>

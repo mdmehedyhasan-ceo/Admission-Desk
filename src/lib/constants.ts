@@ -1,4 +1,5 @@
 import type { Campus, LeadSource, LeadStage, Temperature } from "./types";
+import { PROGRAMS as PROGRAM_ROWS } from "./programs";
 
 export const STAGES: { value: LeadStage; label: string }[] = [
   { value: "new_lead", label: "New Lead" },
@@ -83,32 +84,22 @@ export const TEMPERATURE_LABELS: Record<Temperature, string> = {
   cold: "Cold",
 };
 
-/** Programs as listed in the DataBrandix Lead Contacts filter (spec §3). */
-export const PROGRAMS = [
-  "UG - CSE",
-  "UG - EEE",
-  "UG - ME",
-  "UG - Civil",
-  "UG - Textile",
-  "UG - BBA",
-  "UG - AMT",
-  "UG - FDT",
-  "UG - NAME",
-  "UG - BARC",
-  "UG - BANGLA",
-  "UG - LLB",
-  "UG - JMS",
-  "PG - MBA",
-  "PG - EMBA",
-  "PG - RMBA",
-  "PG - MSCM",
-  "PG - MBM",
-  "PG - MTFM",
-  "PG - MAM",
-  "PG - MAMS",
-  "PG - LLM",
-  "Test Data",
-];
+/**
+ * Programs — stored values ("UG - CSE" / "PG - MBA-1") derived from the
+ * single source of truth in src/lib/programs.ts (owner's 23-program
+ * table, SL order). Previously a hand-maintained list here using legacy
+ * DataBrandix codes ("UG - Civil", "UG - Textile", "UG - BANGLA",
+ * "PG - MBA", "PG - LLM", ...) plus a "Test Data" entry. "Test Data"
+ * was DROPPED: a grep found no use for it anywhere in src (it only
+ * appeared in this list), and it is not a real programme — it could be
+ * picked on the Add Lead / Counseling / Academic Details forms by
+ * mistake. The old list also had no LLM-2; the new list has all 23.
+ * Legacy stored values on existing leads are NOT rewritten — they keep
+ * working because programShortCode() in programs.ts maps them to the
+ * canonical codes, and the academic-details save guard accepts a
+ * lead's own stored value as-is.
+ */
+export const PROGRAMS: string[] = PROGRAM_ROWS.map((p) => p.stored);
 
 /** Lost reasons (spec §7). */
 export const LOST_REASONS = [

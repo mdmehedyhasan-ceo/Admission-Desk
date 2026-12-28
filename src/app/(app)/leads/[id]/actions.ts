@@ -9,10 +9,20 @@ import { LOST_REASONS, PROGRAMS, SOURCE_LABELS } from "@/lib/constants";
 import type { LeadStage } from "@/lib/types";
 import { STAGE_EN_LABELS } from "./stage-labels";
 import {
+  insertReassignNote,
+  leadsHasColumn,
+  NO_LOGIN_ADDED_BY_MESSAGE,
+  NO_LOGIN_OWNER_MESSAGE,
+  resolveOwnerTarget,
+  updateLeadAddedBy,
+  updateLeadOwner,
+} from "@/lib/lead-owner";
+import {
   buildContactBody,
   formatDateTimeNoComma,
   isContactLogRow,
 } from "@/components/leads/log-contact-format";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 /*
  * Lead detail actions — Log Contact / stage / follow-up / lost / reassign / visit.
@@ -409,7 +419,7 @@ export async function logContact(
   const supabase = await createServerSupabase();
   const { data: lead } = await supabase
     .from("leads")
-    .select("id, name, stage, owner_id, owner_name, lost_reason, program, source")
+    .select("id, name, mobile, stage, owner_id, owner_name, lost_reason, program, source")
     .eq("id", leadId)
     .single();
   if (!lead) return { ok: false, error: "Lead not found." };
@@ -622,6 +632,13 @@ export async function logContact(
         body: `Admitted by ${authorName} via ${admissionSource === "handover" ? "handover" : "walk-in (on campus)"} under ${admissionPolicy}.`,
         outcome: "",
       });
+      await logActivity(supabase, session, {
+        panel: PANELS.admissions,
+        action: "lead_admitted",
+        leadId,
+        leadMobile: lead.mobile ?? "",
+        detail: `Admitted by ${authorName} via ${admissionSource === "handover" ? "handover" : "walk-in (on campus)"} under ${admissionPolicy}.`,
+      });
     }
   }
 
@@ -670,6 +687,13 @@ export async function logContact(
       kind: "visit",
       body: `Visit rescheduled for ${visitDate} ${visitTime} at ${visitCampus}.` + (summary ? ` ${summary}` : ""),
       outcome: "",
+    });
+    await logActivity(supabase, session, {
+      panel: PANELS.visits,
+      action: "visit_scheduled",
+      leadId,
+      leadMobile: lead.mobile ?? "",
+      detail: `Visit rescheduled for ${lead.name ?? "lead"} on ${visitDate} ${visitTime} at ${visitCampus}.`,
     });
   }
 
@@ -777,7 +801,22 @@ export async function logContact(
       body: `Visit scheduled for ${visitDate} ${visitTime} at ${visitCampus} with ${handoverOfficer.full_name}.`,
       outcome: "",
     });
+    await logActivity(supabase, session, {
+      panel: PANELS.handovers,
+      action: "handover_created",
+      leadId,
+      leadMobile: lead.mobile ?? "",
+      detail: `Lead handed over from ${lead.owner_name || authorName || "Unassigned"} to ${handoverOfficer.full_name} (reason: ${handoverReason}); visit scheduled ${visitDate} ${visitTime} at ${visitCampus}.`,
+    });
   }
+
+  await logActivity(supabase, session, {
+    panel: PANELS.log_contact,
+    action: "contact_logged",
+    leadId,
+    leadMobile: lead.mobile ?? "",
+    detail: `Contact logged: ${channelLabel} — ${outcome}. Prospects: ${PROSPECT_LABELS[prospects]}. Stage: ${STAGE_EN_LABELS[oldStage] ?? oldStage} → ${newStage ? (STAGE_EN_LABELS[newStage] ?? newStage) : (STAGE_EN_LABELS[oldStage] ?? oldStage)}.`,
+  });
 
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
@@ -962,6 +1001,13 @@ export async function updateAdmissionJourney(
     }
   }
 
+  await logActivity(supabase, session, {
+    panel: PANELS.leads,
+    action: "journey_updated",
+    leadId,
+    detail: `Admission journey updated: prospect ${prospects ? PROSPECT_LABELS[prospects] ?? prospects : "—"}, campus ${campus || "—"}, next follow-up ${followupRaw.replace("T", " ")}.`,
+  });
+
   revalidatePath(`/leads/${leadId}`);
   return { ok: true, warning };
 }
@@ -1021,6 +1067,12 @@ export async function changeStageDetail(
       body: `Stage changed from ${STAGE_EN_LABELS[oldStage] ?? oldStage} to ${STAGE_EN_LABELS[stage]}`,
       outcome: "",
     });
+    await logActivity(supabase, session, {
+      panel: PANELS.leads,
+      action: "stage_changed",
+      leadId,
+      detail: `Stage changed: ${STAGE_EN_LABELS[oldStage] ?? oldStage} → ${STAGE_EN_LABELS[stage]}.`,
+    });
   }
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
@@ -1067,6 +1119,12 @@ export async function markAsLost(
     kind: "system",
     body: `Stage changed from ${STAGE_EN_LABELS[oldStage] ?? oldStage} to Lost (reason: ${lostReason})`,
     outcome: "",
+  });
+  await logActivity(supabase, session, {
+    panel: PANELS.leads,
+    action: "lead_lost",
+    leadId,
+    detail: `Lead marked as lost (reason: ${lostReason}). Stage: ${STAGE_EN_LABELS[oldStage] ?? oldStage} → Lost.`,
   });
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
@@ -1117,12 +1175,23 @@ export async function setFollowUp(
     body: `Next follow-up set to ${followupDate} ${followupTime}.`,
     outcome: "",
   });
+  await logActivity(supabase, session, {
+    panel: PANELS.leads,
+    action: "followup_set",
+    leadId,
+    detail: `Next follow-up set to ${followupDate} ${followupTime}.`,
+  });
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/desk");
   return { ok: true };
 }
 
-/** Reassign the lead to another officer (Super Admin / Coordinator only). */
+/** Reassign the lead to another employee (Super Admin / Coordinator only).
+ * The picker lists ALL Active employees; a no-login employee is
+ * selectable in the roster sense (see src/lib/lead-owner.ts) — with a
+ * login the owner_id path is used exactly as before, without one the
+ * assignment is recorded via owner_employee_id once migration
+ * 20261228-lead-owner-employee.sql runs, and refused honestly until then. */
 export async function reassignOfficer(
   _prevState: LeadDetailActionResult,
   formData: FormData
@@ -1137,32 +1206,32 @@ export async function reassignOfficer(
   if (!toOfficerId) return { ok: false, error: "Please select an officer." };
 
   const supabase = await createServerSupabase();
-  const { data: officer } = await supabase
-    .from("profiles_public")
-    .select("full_name")
-    .eq("id", toOfficerId)
-    .single();
-  if (!officer) return { ok: false, error: "Officer not found." };
+  const target = await resolveOwnerTarget(toOfficerId);
+  if (!target) return { ok: false, error: "Officer not found." };
   const { data: lead } = await supabase
     .from("leads")
-    .select("id, owner_name")
+    .select("id, name, mobile, owner_name")
     .eq("id", leadId)
     .single();
   if (!lead) return { ok: false, error: "Lead not found." };
 
-  const { error } = await supabase
-    .from("leads")
-    .update({ owner_id: toOfficerId, owner_name: officer.full_name })
-    .eq("id", leadId);
-  if (error) return { ok: false, error: "Lead could not be reassigned: " + error.message };
+  const updated = await updateLeadOwner(supabase, leadId, target);
+  if (!updated.ok) return { ok: false, error: updated.error };
 
-  await supabase.from("lead_notes").insert({
-    lead_id: leadId,
-    author_id: session.authId,
-    author_name: session.profile?.full_name ?? "",
-    kind: "system",
-    body: `Lead reassigned from ${lead.owner_name || "Unassigned"} to ${officer.full_name}.`,
-    outcome: "",
+  await insertReassignNote(
+    supabase,
+    leadId,
+    session.authId,
+    session.profile?.full_name ?? "",
+    lead.owner_name,
+    target.name
+  );
+  await logActivity(supabase, session, {
+    panel: PANELS.leads,
+    action: "lead_transferred",
+    leadId,
+    leadMobile: lead.mobile ?? "",
+    detail: `Lead reassigned from ${lead.owner_name || "Unassigned"} to ${target.name}.`,
   });
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
@@ -1195,7 +1264,7 @@ export async function scheduleVisit(
   const supabase = await createServerSupabase();
   const { data: lead } = await supabase
     .from("leads")
-    .select("id, name, stage, owner_id")
+    .select("id, name, mobile, stage, owner_id")
     .eq("id", leadId)
     .single();
   if (!lead) return { ok: false, error: "Lead not found." };
@@ -1215,6 +1284,14 @@ export async function scheduleVisit(
     notes,
   });
   if (error) return { ok: false, error: "Visit could not be scheduled: " + error.message };
+
+  await logActivity(supabase, session, {
+    panel: PANELS.visits,
+    action: "visit_scheduled",
+    leadId,
+    leadMobile: lead.mobile ?? "",
+    detail: `Visit scheduled for ${lead.name} on ${visitDate} ${visitTime} at ${campus}.`,
+  });
 
   await supabase.from("lead_notes").insert({
     lead_id: leadId,
@@ -1318,6 +1395,7 @@ export async function updateStudentContact(
   const sourceReason = String(formData.get("source_reason") ?? "").trim();
   const referrer = String(formData.get("referrer") ?? "").trim();
   const ownerId = String(formData.get("owner_id") ?? "").trim();
+  const addedByRaw = String(formData.get("added_by") ?? "").trim();
   const guardianName = String(formData.get("guardian_name") ?? "").trim();
   const guardianPhone = String(formData.get("guardian_phone") ?? "").trim();
   const whatsappOnMobile = formData.get("whatsapp_on_mobile") === "on";
@@ -1335,9 +1413,12 @@ export async function updateStudentContact(
   }
 
   const supabase = await createServerSupabase();
+  // select("*") so the roster columns (owner_employee_id, added_by_id /
+  // added_by_name / added_by_employee_id) read best-effort when their
+  // proposal migrations have run, and are simply absent before that.
   const { data: lead } = await supabase
     .from("leads")
-    .select("id, owner_id, owner_name, source")
+    .select("*")
     .eq("id", leadId)
     .single();
   if (!lead) return { ok: false, error: "Lead not found." };
@@ -1366,20 +1447,94 @@ export async function updateStudentContact(
   if (clash) return { ok: false, error: "Another lead already uses this mobile number." };
 
   // Lead Owner may only be changed by a Super Admin / Coordinator.
-  let ownerName = (lead.owner_name as string) ?? "";
+  // The picker lists ALL Active employees (emp:<id> values); a bare
+  // profile id still resolves through the legacy profiles path.
+  // Change detection compares BOTH the login id and the roster id, so
+  // re-picking the same employee (in either form) is not a change.
+  const oldOwnerName = (lead.owner_name as string) ?? "";
+  const oldOwnerEmployeeId =
+    ("owner_employee_id" in lead ? (lead.owner_employee_id as string | null) : null) ?? null;
+  let ownerName = oldOwnerName;
   let ownerChanged = false;
-  if (ownerId && ownerId !== (lead.owner_id as string | null)) {
-    if (!isAdmin(session)) {
-      return { ok: false, error: "Only a Super Admin or Coordinator can change the Lead Owner." };
+  let ownerTarget: Awaited<ReturnType<typeof resolveOwnerTarget>> = undefined;
+  let ownerLegacyId: string | null = null;
+  if (ownerId) {
+    const sameAuth = ownerId === (lead.owner_id as string | null);
+    const sameEmployee =
+      ownerId.startsWith("emp:") && ownerId.slice(4) === oldOwnerEmployeeId;
+    if (!sameAuth && !sameEmployee) {
+      if (!isAdmin(session)) {
+        return { ok: false, error: "Only a Super Admin or Coordinator can change the Lead Owner." };
+      }
+      ownerTarget = await resolveOwnerTarget(ownerId);
+      if (ownerTarget) {
+        // Refuse a no-login transfer up front when the roster column
+        // does not exist yet — before any other field is saved.
+        if (!ownerTarget.hasProfile && !(await leadsHasColumn(supabase, "owner_employee_id"))) {
+          return { ok: false, error: NO_LOGIN_OWNER_MESSAGE };
+        }
+        ownerName = ownerTarget.name;
+        ownerChanged = true;
+      } else {
+        const { data: officer } = await supabase
+          .from("profiles_public")
+          .select("id, full_name, role")
+          .eq("id", ownerId)
+          .single();
+        if (!officer) return { ok: false, error: "Lead Owner not found." };
+        ownerLegacyId = officer.id;
+        ownerName = officer.full_name;
+        ownerChanged = true;
+      }
     }
-    const { data: officer } = await supabase
-      .from("profiles_public")
-      .select("id, full_name, role")
-      .eq("id", ownerId)
-      .single();
-    if (!officer) return { ok: false, error: "Lead Owner not found." };
-    ownerName = officer.full_name;
-    ownerChanged = true;
+  }
+
+  // Added By may only be changed by a Super Admin. It is historical
+  // fact: the change is recorded on the timeline (below) so the
+  // original creator is preserved in history, never silently rewritten.
+  const oldAddedByName =
+    ("added_by_name" in lead ? (lead.added_by_name as string | null) : null) ?? "";
+  const oldAddedByEmployeeId =
+    ("added_by_employee_id" in lead ? (lead.added_by_employee_id as string | null) : null) ?? null;
+  const oldAddedById =
+    ("added_by_id" in lead ? (lead.added_by_id as string | null) : null) ?? null;
+  let addedByChanged = false;
+  let addedByNewName = oldAddedByName;
+  let addedByTarget: Awaited<ReturnType<typeof resolveOwnerTarget>> = undefined;
+  let addedByLegacyId: string | null = null;
+  if (addedByRaw) {
+    const sameAuth =
+      addedByRaw === oldAddedById ||
+      (addedByRaw.startsWith("auth:") && addedByRaw.slice(5) === oldAddedById);
+    const sameEmployee =
+      addedByRaw.startsWith("emp:") && addedByRaw.slice(4) === oldAddedByEmployeeId;
+    // The card only submits added_by when the admin actually changed the
+    // select (its name is omitted otherwise), so a submitted value here
+    // is always a real change request — even for leads created before
+    // Added By was stored, where nothing is on the row yet.
+    if (!sameAuth && !sameEmployee) {
+      if (!isAdmin(session)) {
+        return { ok: false, error: "Only a Super Admin can change Added By." };
+      }
+      addedByTarget = await resolveOwnerTarget(addedByRaw);
+      if (addedByTarget) {
+        if (!addedByTarget.hasProfile && !(await leadsHasColumn(supabase, "added_by_employee_id"))) {
+          return { ok: false, error: NO_LOGIN_ADDED_BY_MESSAGE };
+        }
+        addedByNewName = addedByTarget.name;
+        addedByChanged = true;
+      } else {
+        const { data: addedByProfile } = await supabase
+          .from("profiles_public")
+          .select("id, full_name")
+          .eq("id", addedByRaw)
+          .single();
+        if (!addedByProfile) return { ok: false, error: "Added By not found." };
+        addedByLegacyId = addedByProfile.id;
+        addedByNewName = addedByProfile.full_name;
+        addedByChanged = true;
+      }
+    }
   }
 
   const updates: Record<string, unknown> = {
@@ -1390,12 +1545,56 @@ export async function updateStudentContact(
     source,
     updated_at: new Date().toISOString(),
   };
-  if (ownerChanged) {
-    updates.owner_id = ownerId;
-    updates.owner_name = ownerName;
-  }
   const { error } = await supabase.from("leads").update(updates).eq("id", leadId);
   if (error) return { ok: false, error: "Contact could not be saved: " + error.message };
+
+  // Apply the owner change through the shared helper (roster link +
+  // pre-migration fallback). Legacy bare-profile ids use the old path.
+  if (ownerChanged) {
+    if (ownerTarget) {
+      const res = await updateLeadOwner(supabase, leadId, ownerTarget);
+      if (!res.ok) return { ok: false, error: res.error };
+    } else if (ownerLegacyId) {
+      const { error: legacyError } = await supabase
+        .from("leads")
+        .update({ owner_id: ownerLegacyId, owner_name: ownerName })
+        .eq("id", leadId);
+      if (legacyError) return { ok: false, error: "Contact could not be saved: " + legacyError.message };
+    }
+  }
+
+  // Apply the Added By change the same way.
+  if (addedByChanged) {
+    if (addedByTarget) {
+      const res = await updateLeadAddedBy(supabase, leadId, addedByTarget);
+      if (!res.ok) return { ok: false, error: res.error };
+    } else if (addedByLegacyId) {
+      const { error: legacyError } = await supabase
+        .from("leads")
+        .update({ added_by_id: addedByLegacyId, added_by_name: addedByNewName })
+        .eq("id", leadId);
+      if (legacyError) {
+        if (isMissingColumnError(legacyError)) {
+          const { error: nameOnlyError } = await supabase
+            .from("leads")
+            .update({ added_by_name: addedByNewName })
+            .eq("id", leadId);
+          if (nameOnlyError && !isMissingColumnError(nameOnlyError)) {
+            return { ok: false, error: "Added By could not be saved: " + nameOnlyError.message };
+          }
+          if (nameOnlyError) {
+            return {
+              ok: false,
+              error:
+                "Added By could not be saved yet — it needs the pending added_by migration (20261226-add-lead-parity.sql for added_by_id / added_by_name, plus 20261228-lead-owner-employee.sql for added_by_employee_id).",
+            };
+          }
+        } else {
+          return { ok: false, error: "Added By could not be saved: " + legacyError.message };
+        }
+      }
+    }
+  }
 
   const warnings: string[] = [];
 
@@ -1476,6 +1675,36 @@ export async function updateStudentContact(
     outcome: "",
   });
 
+  // Dedicated owner-change note (this card previously wrote only the
+  // generic note above) — same format reassignOfficer uses.
+  if (ownerChanged) {
+    await insertReassignNote(
+      supabase,
+      leadId,
+      session.authId,
+      session.profile?.full_name ?? "",
+      oldOwnerName,
+      ownerName
+    );
+  }
+
+  // Added By is historical fact: record the ORIGINAL value so history
+  // is not silently rewritten.
+  if (addedByChanged) {
+    const oldName =
+      oldAddedByName ||
+      String(formData.get("added_by_old_name") ?? "").trim() ||
+      "Unknown";
+    await supabase.from("lead_notes").insert({
+      lead_id: leadId,
+      author_id: session.authId,
+      author_name: session.profile?.full_name ?? "",
+      kind: "system",
+      body: `Added by changed from ${oldName} to ${addedByNewName}. Original creator preserved in history.`,
+      outcome: "",
+    });
+  }
+
   // Record a source change (with the reason, when given) on the
   // timeline. DataBrandix keeps this in the finance history; this CRM
   // has no finance-history store, so the timeline row is the record.
@@ -1493,6 +1722,32 @@ export async function updateStudentContact(
         `Lead source changed from ${oldLabel} to ${newLabel}` +
         (sourceReason ? ` — reason: ${sourceReason}` : ""),
       outcome: "",
+    });
+  }
+
+  await logActivity(supabase, session, {
+    panel: PANELS.leads,
+    action: "lead_updated",
+    leadId,
+    leadMobile: (lead.mobile as string | null) ?? "",
+    detail: `Contact details updated for ${name}${sourceChanged ? ` (source: ${oldSource || "—"} → ${source})` : ""}.`,
+  });
+  if (ownerChanged) {
+    await logActivity(supabase, session, {
+      panel: PANELS.leads,
+      action: "lead_transferred",
+      leadId,
+      leadMobile: (lead.mobile as string | null) ?? "",
+      detail: `Lead reassigned from ${oldOwnerName || "Unassigned"} to ${ownerName}.`,
+    });
+  }
+  if (addedByChanged) {
+    await logActivity(supabase, session, {
+      panel: PANELS.leads,
+      action: "added_by_changed",
+      leadId,
+      leadMobile: (lead.mobile as string | null) ?? "",
+      detail: `Added by changed from ${oldAddedByName || "Unknown"} to ${addedByNewName}.`,
     });
   }
 
@@ -1529,7 +1784,7 @@ export async function updateCareerAnswers(
   const supabase = await createServerSupabase();
   const { data: lead } = await supabase
     .from("leads")
-    .select("id, owner_id")
+    .select("id, mobile, owner_id")
     .eq("id", leadId)
     .single();
   if (!lead) return { ok: false, error: "Lead not found." };
@@ -1566,6 +1821,14 @@ export async function updateCareerAnswers(
       return { ok: false, error: "Career answers could not be saved: " + insertError.message };
     }
   }
+
+  await logActivity(supabase, session, {
+    panel: PANELS.leads,
+    action: "career_updated",
+    leadId,
+    leadMobile: lead.mobile ?? "",
+    detail: `Career answers updated (${rows.length} answer${rows.length === 1 ? "" : "s"}).`,
+  });
 
   revalidatePath(`/leads/${leadId}`);
   return { ok: true };
@@ -1671,7 +1934,7 @@ export async function updateAcademicDetails(
   const supabase = await createServerSupabase();
   const { data: lead } = await supabase
     .from("leads")
-    .select("id, owner_id, program, program_level")
+    .select("id, mobile, owner_id, program, program_level")
     .eq("id", leadId)
     .single();
   if (!lead) return { ok: false, error: "Lead not found." };
@@ -1780,6 +2043,14 @@ export async function updateAcademicDetails(
     kind: "system",
     body: `Academic details updated by ${session.profile?.full_name ?? "user"}.`,
     outcome: "",
+  });
+
+  await logActivity(supabase, session, {
+    panel: PANELS.leads,
+    action: "academic_updated",
+    leadId,
+    leadMobile: lead.mobile ?? "",
+    detail: `Academic details updated${program ? ` (program: ${program})` : ""}.`,
   });
 
   revalidatePath(`/leads/${leadId}`);

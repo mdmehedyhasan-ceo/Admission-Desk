@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canSeeAllLeads } from "@/lib/auth";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 /** Assign an unassigned lead to an officer from the distribution queue.
     Only Super Admin / Coordinator can assign; officers see the queue
@@ -25,7 +26,7 @@ export async function assignLead(formData: FormData) {
 
   const { data: lead } = await supabase
     .from("leads")
-    .select("id, owner_id")
+    .select("id, name, mobile, owner_id")
     .eq("id", leadId)
     .single();
   if (!lead || lead.owner_id) return; // Only unassigned leads can be assigned here.
@@ -40,6 +41,13 @@ export async function assignLead(formData: FormData) {
     author_name: session.profile?.full_name ?? "",
     kind: "system",
     body: `Assigned to ${officer.full_name} from the Lead Distribution queue.`,
+  });
+  await logActivity(supabase, session, {
+    panel: PANELS.distribution,
+    action: "lead_transferred",
+    leadId,
+    leadMobile: lead.mobile ?? "",
+    detail: `Lead ${lead.name || ""} assigned to ${officer.full_name} from the Lead Distribution queue.`,
   });
   revalidatePath("/distribution");
 }

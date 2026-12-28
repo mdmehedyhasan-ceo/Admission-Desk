@@ -4,6 +4,12 @@ import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { LeadStage } from "@/lib/types";
 import {
+  findTeamMember,
+  teamMemberLabel,
+  teamMemberOptionValue,
+  type TeamMember,
+} from "@/lib/team-member-options";
+import {
   LogContactModal,
   type Channel,
   type OfficerOption,
@@ -116,6 +122,7 @@ export function LeadDetailActionRow({
   canAdmit = true,
   viewerRole,
   officers,
+  teamMembers,
 }: {
   leadId: string;
   leadName: string;
@@ -133,7 +140,10 @@ export function LeadDetailActionRow({
   /** Role of the current user, passed through to the Log Contact modal
    *  for its role-dependent channels / outcomes (deep dive §3.3). */
   viewerRole?: string;
+  /** Login accounts for the Log Contact modal's handover picker. */
   officers: OfficerOption[];
+  /** All Active employees (fetchTeamMembers) — Reassign Officer options. */
+  teamMembers: TeamMember[];
 }) {
   const router = useRouter();
   const [modalOpen, setModalOpen] = useState(false);
@@ -141,6 +151,8 @@ export function LeadDetailActionRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState<MenuView>("menu");
   const [info, setInfo] = useState<InfoKind>(null);
+  const [reassignTo, setReassignTo] = useState("");
+  const selectedReassign = findTeamMember(teamMembers, reassignTo);
 
   const [followUpState, followUpAction, followUpPending] = useActionState(setFollowUp, {
     ok: false,
@@ -183,6 +195,7 @@ export function LeadDetailActionRow({
     if (reassignState.ok) {
       setMenuOpen(false);
       setMenuView("menu");
+      setReassignTo("");
       router.refresh();
     }
   }, [reassignState, router]);
@@ -380,12 +393,26 @@ export function LeadDetailActionRow({
                   <form action={reassignAction} className="p-3 space-y-2">
                     <input type="hidden" name="lead_id" value={leadId} />
                     <p className="text-sm font-semibold">Reassign Officer</p>
-                    <select name="to_officer_id" className={inputCls} required defaultValue="">
+                    <select
+                      name="to_officer_id"
+                      className={inputCls}
+                      required
+                      value={reassignTo}
+                      onChange={(e) => setReassignTo(e.target.value)}
+                    >
                       <option value="" disabled>Select an officer</option>
-                      {officers.map((o) => (
-                        <option key={o.id} value={o.id}>{o.full_name}</option>
+                      {teamMembers.map((m) => (
+                        <option key={teamMemberOptionValue(m) || m.name} value={teamMemberOptionValue(m)}>
+                          {teamMemberLabel(m)}
+                        </option>
                       ))}
                     </select>
+                    {selectedReassign && !selectedReassign.hasProfile && (
+                      <p className="text-xs text-amber-700">
+                        This employee has no CRM login yet — they cannot see this lead until they
+                        register and are approved. The assignment is recorded in the roster.
+                      </p>
+                    )}
                     <ActionResult state={reassignState} />
                     <div className="flex gap-2">
                       <button type="button" onClick={() => setMenuView("menu")} className={btnGhost}>Back</button>

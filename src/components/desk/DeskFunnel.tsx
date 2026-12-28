@@ -22,6 +22,7 @@ import {
   dhakaDayStartTs,
   type DeskProps,
 } from "./deskShared";
+import { programShortCode } from "@/lib/programs";
 
 /**
  * §5 — Conversion & admissions funnel + Key rates.
@@ -578,7 +579,7 @@ export default async function DeskFunnel({ session, teamScope, sp, member }: Des
           <option value="all">Program · All</option>
           {programOptions.map((o) => (
             <option key={o} value={o}>
-              {o}
+              {programShortCode(o)}
             </option>
           ))}
         </select>

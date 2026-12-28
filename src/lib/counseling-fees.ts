@@ -121,10 +121,16 @@ export const BOARD_WAIVER: WaiverOption = {
   kind: "percent",
 };
 
-/** "UG - ME" -> "ME"; "PG - MBA" -> "MBA"; "ME" -> "ME". */
-export function programShortCode(program: string): string {
-  return program.replace(/^(UG|PG)\s*-\s*/i, "").trim().toUpperCase();
-}
+/**
+ * "UG - ME" -> "ME"; "PG - MBA" -> "MBA-1" (legacy alias);
+ * "UG - Civil" -> "CE"; "ME" -> "ME". Re-exported from the single
+ * source of truth in src/lib/programs.ts so callers do not break.
+ * Legacy DataBrandix values are mapped to the canonical codes there;
+ * "PG - LLM" is ambiguous (LLM-1 vs LLM-2) and defaults to LLM-1 —
+ * see the comment on LEGACY_ALIASES in programs.ts.
+ */
+import { programShortCode } from "./programs";
+export { programShortCode };
 
 /** "UG - ME" -> "Undergraduate"; "PG - MBA" -> "Postgraduate". */
 export function programLevel(program: string, fallbackLevel: string): string {
@@ -245,4 +251,194 @@ export function findRate(
         (!r.level || r.level.toLowerCase() === level.toLowerCase())
     ) ?? null
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* Course Fee Generator wiring (2026-12-28).                           */
+/*                                                                     */
+/* Maps the Counseling Panel's inputs onto the generator engine's      */
+/* GeneratorInputs (src/lib/course-fees.ts). The mapping is partial    */
+/* by design — the sheet applies ONE quota per quote and its Sum of    */
+/* Result is SSC+HSC (or SSC+Diploma), while the panel lets the user   */
+/* combine several percentage waivers and records only SSC + Diploma  */
+/* results. When the mapping does not fit, this returns the reason     */
+/* instead of inputs and the panel stays on the old computeFees path   */
+/* (see the report in the panel). Nothing here computes a fee.         */
+/* ------------------------------------------------------------------ */
+
+import type { GeneratorInputs } from "./course-fees";
+
+export interface PanelToEngineResult {
+  inputs: GeneratorInputs | null;
+  /** Why the engine preview is unavailable (null when it can run). */
+  unavailableReason: string | null;
+  /** Notes to show with the engine preview (defaults / conflicts). */
+  notes: string[];
+}
+
+/**
+ * Map the panel's waiver picks onto the engine's single quota value by
+ * keyword-matching the QUOTA_OPTIONS labels. Returns an error when
+ * more than one percentage waiver is picked — the sheet never combines
+ * two percentage waivers on one quote (Master Dash E17 is a single
+ * value), so a combined pick has no engine equivalent.
+ */
+export function panelWaiversToQuota(
+  args: {
+    otherWaiver: OtherWaiverKey;
+    groupWaiver: GroupWaiverKey;
+    boardWaiver: boolean;
+  },
+  quotaOptions: { value: string; label: string }[]
+): { quota: string; boardNote: string | null } | { error: string } {
+  const picked: string[] = [];
+  if (args.otherWaiver !== "none") {
+    const w = OTHER_WAIVERS.find((o) => o.key === args.otherWaiver);
+    if (w) picked.push(w.label.replace(" Waiver", ""));
+  }
+  if (args.groupWaiver !== "none") {
+    const w = GROUP_WAIVERS.find((o) => o.key === args.groupWaiver);
+    if (w) picked.push(w.label);
+  }
+  if (args.boardWaiver) picked.push("Board of Trustees");
+
+  if (picked.length === 0) return { quota: ".", boardNote: null };
+  if (picked.length > 1) {
+    return {
+      error:
+        "More than one percentage waiver is selected — the fee sheet applies one quota per quote, so the full course-fee quote cannot represent this combination. The preview below uses the old calculation instead.",
+    };
+  }
+
+  const keyword = picked[0].toLowerCase();
+  const match = quotaOptions.find((o) => {
+    const hay = `${o.value} ${o.label}`.toLowerCase();
+    if (keyword.includes("group")) {
+      // "Group Waiver (2-4)" -> 3%; "Group Waiver (5+)" -> 5%.
+      return hay.includes("group") && hay.includes(keyword.includes("2-4") ? "3%" : "5%");
+    }
+    return hay.includes(keyword);
+  });
+  if (!match) {
+    return {
+      error: `The selected waiver ("${picked[0]}") has no matching quota in the fee rate rows, so the full course-fee quote cannot run. The preview below uses the old calculation instead.`,
+    };
+  }
+  return {
+    quota: match.value,
+    boardNote: args.boardWaiver
+      ? "Board of Trustees waiver: the fee sheet uses 10%; the panel's 5% figure comes from the DataBrandix screenshot only and is unconfirmed — BOSS still has to decide (10% vs 5%)."
+      : null,
+  };
+}
+
+/**
+ * Map the panel's Apply inputs onto GeneratorInputs. Returns inputs
+ * only when every engine dimension can be derived; otherwise the
+ * reason the engine preview cannot run.
+ *
+ * Mapping: program → short code; background → qualification (the panel
+ * offers HSC / Diploma only — a blank qualification cannot match);
+ * resultSum → SSC + Diploma, Diploma background only (the panel has no
+ * HSC-result input, so an HSC background has no sum to match);
+ * batch → shift; institute → fee category (sister = Our Institute);
+ * offer → fair waiver (Main Policy → Policy-1, 7,500 Policy →
+ * Policy-2; Re-Admission fee category → the Re-Admission offer);
+ * semester → the selected policy's semester + year.
+ */
+export function panelInputsToEngineInputs(args: {
+  program: string;
+  qualification: string;
+  sscGpa: number | null;
+  diplomaCgpa: number | null;
+  shift: string;
+  feeCategory: FeeCategory;
+  fairWaiver: FairWaiverKey;
+  otherWaiver: OtherWaiverKey;
+  groupWaiver: GroupWaiverKey;
+  boardWaiver: boolean;
+  policySemester: string | null;
+  quotaOptions: { value: string; label: string }[];
+}): PanelToEngineResult {
+  const notes: string[] = [];
+  const short = programShortCode(args.program);
+  if (!short) return { inputs: null, unavailableReason: "No program selected.", notes };
+
+  if (args.qualification !== "HSC" && args.qualification !== "Diploma") {
+    return {
+      inputs: null,
+      unavailableReason:
+        "Pick a Qualification (HSC or Diploma) to run the full course-fee quote — the rate rows are matched by background. The preview below uses the old calculation instead.",
+      notes,
+    };
+  }
+  let resultSum: number | null = null;
+  if (args.qualification === "Diploma") {
+    if (args.sscGpa === null || args.diplomaCgpa === null) {
+      return {
+        inputs: null,
+        unavailableReason:
+          "Enter both SSC and Diploma results to run the full course-fee quote — the rate rows are matched by the Sum of Result. The preview below uses the old calculation instead.",
+        notes,
+      };
+    }
+    resultSum = args.sscGpa + args.diplomaCgpa;
+  } else {
+    return {
+      inputs: null,
+      unavailableReason:
+        "The panel records SSC and Diploma results only — there is no HSC-result input, so the Sum of Result (SSC+HSC) cannot be built for an HSC background. The preview below uses the old calculation instead.",
+      notes,
+    };
+  }
+
+  if (!args.policySemester) {
+    return {
+      inputs: null,
+      unavailableReason:
+        "No fee policy is selected, so the semester for the rate-row match is unknown. The preview below uses the old calculation instead.",
+      notes,
+    };
+  }
+
+  const quotaResult = panelWaiversToQuota(
+    { otherWaiver: args.otherWaiver, groupWaiver: args.groupWaiver, boardWaiver: args.boardWaiver },
+    args.quotaOptions
+  );
+  if ("error" in quotaResult) {
+    return { inputs: null, unavailableReason: quotaResult.error, notes };
+  }
+  if (quotaResult.boardNote) notes.push(quotaResult.boardNote);
+
+  let offer: string;
+  if (args.feeCategory === "re_admission") {
+    offer = "Re-Admission (Zero Credit Fee-5500)";
+  } else if (args.fairWaiver === "policy2") {
+    offer = "Policy-2";
+  } else {
+    offer = "Policy-1";
+    if (args.fairWaiver === "none") {
+      notes.push(
+        "No fair waiver is picked, so the offer defaults to Policy-1 for the rate-row match — pick the Main Policy fair waiver to match this explicitly."
+      );
+    }
+  }
+
+  return {
+    inputs: {
+      program: short,
+      resultSum,
+      background: args.qualification as GeneratorInputs["background"],
+      batch: args.shift as GeneratorInputs["batch"],
+      institute:
+        args.feeCategory === "sister" ? "Our Institute" : "Others Institute",
+      offer,
+      quota: quotaResult.quota,
+      semester: args.policySemester,
+      creditTransfer: false,
+      approxCredits: 0,
+    },
+    unavailableReason: null,
+    notes,
+  };
 }

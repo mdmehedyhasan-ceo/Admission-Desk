@@ -6,6 +6,7 @@ import { HAND_BACK_REASONS } from "@/lib/constants";
 import { PageTitle, Card, Badge, EmptyState } from "@/components/ui";
 import { dhakaDateOf, dhakaToday } from "../walk-in/helpers";
 import type { Handover, Lead } from "@/lib/types";
+import { programShortCode } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -624,7 +625,7 @@ export default async function HandoversPage({
                             </p>
                           )}
                         </td>
-                        <td className="px-4 py-3">{h.program || "—"}</td>
+                        <td className="px-4 py-3">{h.program ? programShortCode(h.program) : "—"}</td>
                         <td className="px-4 py-3">{lead?.mobile ?? "—"}</td>
                         <td className="px-4 py-3">{h.from_officer || "—"}</td>
                         <td className="px-4 py-3">

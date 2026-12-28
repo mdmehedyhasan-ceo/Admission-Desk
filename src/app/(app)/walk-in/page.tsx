@@ -19,6 +19,7 @@ import {
   btnBlue,
 } from "./helpers";
 import type { Visit } from "@/lib/types";
+import { programShortCode } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -272,7 +273,7 @@ export default async function WalkInPage({
                           v.lead_name
                         )}
                       </td>
-                      <td className="py-2.5 pr-2">{leadMap.get(v.lead_id)?.program || "—"}</td>
+                      <td className="py-2.5 pr-2">{programShortCode(leadMap.get(v.lead_id)?.program ?? "") || "—"}</td>
                       <td className="py-2.5 pr-2">{v.assigned_officer_name || "—"}</td>
                       <td className="py-2.5 pr-2">
                         <Badge tone={WALKIN_STATUS_TONES[status]}>{WALKIN_STATUS_LABELS[status]}</Badge>

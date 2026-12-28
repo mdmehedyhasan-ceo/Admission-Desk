@@ -4,6 +4,7 @@ import { useActionState, useRef, useState } from "react";
 import Link from "next/link";
 import { importLeads, type ImportResult } from "@/app/(app)/import/actions";
 import { Card, EmptyState, btnGhost } from "@/components/ui";
+import { programShortCode } from "@/lib/programs";
 
 interface PreviewRow {
   name: string;
@@ -175,7 +176,7 @@ export default function LeadImportPreview() {
                   <tr key={i} className="border-b">
                     <td className="py-2 pr-2">{r.name}</td>
                     <td className="py-2 pr-2">{r.mobile}</td>
-                    <td className="py-2 pr-2">{r.program}</td>
+                    <td className="py-2 pr-2">{r.program ? programShortCode(r.program) : "—"}</td>
                     <td className="py-2 pr-2">{r.stage}</td>
                     <td className="py-2">{r.source}</td>
                   </tr>

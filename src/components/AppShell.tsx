@@ -4,6 +4,7 @@ import { getSessionUser } from "@/lib/auth";
 import { getEffectiveAccess, canAccess } from "@/lib/roles";
 import { ROLE_LABELS } from "@/lib/constants";
 import ShellNav from "@/components/ShellNav";
+import ActivityViewLogger from "@/components/ActivityViewLogger";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,7 @@ export default async function AppShell({ children }: { children: React.ReactNode
       canViewRolesAccess={canViewRolesAccess}
       unread={unread ?? 0}
     >
+      <ActivityViewLogger session={session} />
       {children}
     </ShellNav>
   );

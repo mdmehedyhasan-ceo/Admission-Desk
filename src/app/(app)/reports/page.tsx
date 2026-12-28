@@ -4,6 +4,7 @@ import { requireUser, canSeeAllLeads } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState } from "@/components/ui";
 import { fmtDate, fmtBDT, monthRange, todayDhaka, btnBlue } from "../support-desk/en-format";
 import { SOURCE_LABELS } from "@/lib/constants";
+import { programLabel } from "@/lib/programs";
 import type { Admission, Lead } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -142,7 +143,8 @@ export default async function ReportsPage({
                       <td className="py-2.5 pr-2 font-semibold">
                         {a.lead_id ? <Link href={`/leads/${a.lead_id}`} className="hover:text-blue-600">{a.student_name}</Link> : a.student_name}
                         <span className="block text-xs text-slate-500 font-normal">
-                          {a.program}
+                          {/* Individual report: full program name, not the short code. */}
+                          {a.program ? programLabel(a.program, "full") : "—"}
                           {a.su_id ? ` • ${a.su_id}` : ""}
                         </span>
                       </td>

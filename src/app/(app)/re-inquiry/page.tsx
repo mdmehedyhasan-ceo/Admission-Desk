@@ -4,6 +4,7 @@ import { requireUser, canSeeAllLeads } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState } from "@/components/ui";
 import type { Lead } from "@/lib/types";
 import { PROGRAMS } from "@/lib/constants";
+import { programShortCode } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -322,7 +323,7 @@ export default async function ReInquiryPage({
           <select name="program" defaultValue={program} className={selectCls}>
             <option value="">All Programs</option>
             {PROGRAMS.map((p) => (
-              <option key={p} value={p}>{p}</option>
+              <option key={p} value={p}>{programShortCode(p)}</option>
             ))}
           </select>
           <select name="level" defaultValue={level} className={selectCls}>
@@ -345,7 +346,7 @@ export default async function ReInquiryPage({
           <select name="programme" defaultValue={programme} className={selectCls}>
             <option value="">All Programmes</option>
             {PROGRAMS.map((p) => (
-              <option key={p} value={p}>{p}</option>
+              <option key={p} value={p}>{programShortCode(p)}</option>
             ))}
           </select>
           <select name="result" defaultValue={result} className={selectCls}>
@@ -430,7 +431,7 @@ export default async function ReInquiryPage({
                       </p>
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">{l.mobile}</td>
-                    <td className="px-4 py-3">{l.program || "—"}</td>
+                    <td className="px-4 py-3">{l.program ? programShortCode(l.program) : "—"}</td>
                     <td className="px-4 py-3">{SOURCE_LABELS_EN[l.source] ?? l.source}</td>
                     <td className="px-4 py-3">—</td>
                     <td className="px-4 py-3">{l.owner_name || "Unassigned"}</td>

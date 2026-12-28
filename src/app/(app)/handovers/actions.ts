@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite, type SessionUser } from "@/lib/auth";
 import { HAND_BACK_REASONS } from "@/lib/constants";
+import { logActivity, PANELS } from "@/lib/activity-log";
 import {
   isContactLogRow,
   parseContactBody,
@@ -191,6 +192,13 @@ export async function createHandover(
     outcome: "",
   });
 
+  await logActivity(supabase, session, {
+    panel: PANELS.handovers,
+    action: "handover_created",
+    leadId,
+    detail: `Lead handed over from ${lead.owner_name || fromName || "Unassigned"} to ${officer.full_name} (reason: ${reason}).`,
+  });
+
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
   revalidatePath("/desk");
@@ -204,7 +212,18 @@ export async function markHandoverDone(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return;
   const supabase = await createServerSupabase();
+  const { data: handover } = await supabase
+    .from("handovers")
+    .select("id, lead_id, lead_name, to_officer_name")
+    .eq("id", id)
+    .single();
   await supabase.from("handovers").update({ status: "done" }).eq("id", id);
+  await logActivity(supabase, session, {
+    panel: PANELS.handovers,
+    action: "handover_done",
+    leadId: handover?.lead_id ?? null,
+    detail: `Handover marked done for ${handover?.lead_name || "lead"} (to ${handover?.to_officer_name || "—"}).`,
+  });
   revalidatePath("/handovers");
   revalidatePath("/desk");
 }
@@ -401,6 +420,12 @@ export async function handBackHandover(formData: FormData) {
     session.profile?.full_name ?? "",
     session.authId
   );
+  await logActivity(supabase, session, {
+    panel: PANELS.handovers,
+    action: "handover_handed_back",
+    leadId: handover.lead_id,
+    detail: `Handover handed back for ${handover.lead_name || "lead"} to ${handover.from_officer || "the counselor"} (reason: ${reason}).`,
+  });
   revalidatePath("/handovers");
   revalidatePath("/desk");
   revalidatePath("/home");

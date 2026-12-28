@@ -7,16 +7,16 @@ import { createLeadEnglish, type AddLeadResult } from "./actions";
 import { DISTRICTS, QUALIFICATION_TYPES, SPECIAL_NOTE_CHIPS } from "./form-options";
 import { CAMPUSES, PROGRAMS, SOURCES } from "@/lib/constants";
 import { isValidMobile } from "@/lib/format";
+import {
+  findTeamMember,
+  teamMemberLabel,
+  teamMemberOptionValue,
+  type TeamMember,
+} from "@/lib/team-member-options";
 
 /* ------------------------------------------------------------------ */
 /* Props                                                               */
 /* ------------------------------------------------------------------ */
-
-export interface OfficerOption {
-  id: string;
-  full_name: string;
-  role: string;
-}
 
 export interface ReferrerOption {
   id: string;
@@ -31,7 +31,8 @@ export interface CurrentUserOption {
 
 interface AddLeadFormProps {
   currentUser: CurrentUserOption;
-  officers: OfficerOption[];
+  /** All Active employees (fetchTeamMembers) — Lead Owner / Added By options. */
+  teamMembers: TeamMember[];
   referrers: ReferrerOption[];
 }
 
@@ -133,7 +134,7 @@ function validateFields(formData: FormData): FieldErrors {
 
 export default function AddLeadForm({
   currentUser,
-  officers,
+  teamMembers,
   referrers,
 }: AddLeadFormProps) {
   const router = useRouter();
@@ -149,8 +150,18 @@ export default function AddLeadForm({
   const [showAdditional, setShowAdditional] = useState(false);
   const [whatsappOn, setWhatsappOn] = useState(true);
   const [specialNote, setSpecialNote] = useState("");
-  const [ownerId, setOwnerId] = useState(currentUser.id);
-  const [addedById, setAddedById] = useState(currentUser.id);
+  // Default owner / Added By = the current user (their roster value when
+  // they have an employees row, otherwise their login id). The pickers
+  // list all Active employees; a no-login pick is refused by the save
+  // action until migration 20261228-lead-owner-employee.sql runs.
+  const currentUserValue =
+    teamMembers.find((m) => m.authId === currentUser.id) !== undefined
+      ? teamMemberOptionValue(teamMembers.find((m) => m.authId === currentUser.id) as TeamMember)
+      : `auth:${currentUser.id}`;
+  const [ownerId, setOwnerId] = useState(currentUserValue);
+  const [addedById, setAddedById] = useState(currentUserValue);
+  const selectedOwner = findTeamMember(teamMembers, ownerId);
+  const selectedAddedBy = findTeamMember(teamMembers, addedById);
 
   useEffect(() => {
     if (state.ok && state.leadId) {
@@ -158,8 +169,8 @@ export default function AddLeadForm({
         formRef.current?.reset();
         setWhatsappOn(true);
         setSpecialNote("");
-        setOwnerId(currentUser.id);
-        setAddedById(currentUser.id);
+        setOwnerId(currentUserValue);
+        setAddedById(currentUserValue);
         setFieldErrors({});
         setSavedBanner("Lead saved. Add another below.");
       } else {
@@ -357,20 +368,26 @@ export default function AddLeadForm({
                   onChange={(e) => setOwnerId(e.target.value)}
                   className={`${fieldErrors.owner ? inputClsError : inputCls} pr-20 appearance-none`}
                 >
-                  {officers.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.full_name}
+                  {teamMembers.map((m) => (
+                    <option key={teamMemberOptionValue(m) || m.name} value={teamMemberOptionValue(m)}>
+                      {teamMemberLabel(m)}
                     </option>
                   ))}
                 </select>
                 <SelectCaret />
-                {ownerId === currentUser.id && (
+                {selectedOwner?.authId === currentUser.id && (
                   <span className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 rounded bg-slate-600 px-1.5 py-0.5 text-[11px] font-semibold text-white">
                     It&apos;s you
                   </span>
                 )}
               </div>
               {fieldErrors.owner && <p className={errorCls}>{fieldErrors.owner}</p>}
+              {selectedOwner && !selectedOwner.hasProfile && (
+                <p className="mt-1 text-xs text-amber-700">
+                  This employee has no CRM login yet — they cannot see this lead until they
+                  register and are approved. The assignment is recorded in the roster.
+                </p>
+              )}
             </div>
 
             <div>
@@ -384,19 +401,25 @@ export default function AddLeadForm({
                   onChange={(e) => setAddedById(e.target.value)}
                   className={`${inputCls} pr-20 appearance-none`}
                 >
-                  {officers.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.full_name}
+                  {teamMembers.map((m) => (
+                    <option key={teamMemberOptionValue(m) || m.name} value={teamMemberOptionValue(m)}>
+                      {teamMemberLabel(m)}
                     </option>
                   ))}
                 </select>
                 <SelectCaret />
-                {addedById === currentUser.id && (
+                {selectedAddedBy?.authId === currentUser.id && (
                   <span className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 rounded bg-slate-600 px-1.5 py-0.5 text-[11px] font-semibold text-white">
                     It&apos;s you
                   </span>
                 )}
               </div>
+              {selectedAddedBy && !selectedAddedBy.hasProfile && (
+                <p className="mt-1 text-xs text-amber-700">
+                  This employee has no CRM login yet — they cannot see this lead until they
+                  register and are approved. The assignment is recorded in the roster.
+                </p>
+              )}
             </div>
           </div>
 

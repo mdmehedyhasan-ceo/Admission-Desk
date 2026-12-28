@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite, canSeeAllLeads } from "@/lib/auth";
 import { canAdmit } from "@/lib/can-admit";
+import { logActivity, PANELS } from "@/lib/activity-log";
 import { applyHandBack, type HandBackRow } from "@/app/(app)/handovers/actions";
 
 /** DB visits.status values that the quick actions may set. */
@@ -42,6 +43,12 @@ export async function createVisit(formData: FormData) {
       body: `Visit scheduled: ${scheduledFor} (${campus})`,
     });
   }
+  await logActivity(supabase, session, {
+    panel: PANELS.visits,
+    action: "visit_scheduled",
+    leadId: leadId || null,
+    detail: `Visit scheduled for ${leadName} at ${campus} on ${scheduledFor}.`,
+  });
   revalidatePath("/visits");
 }
 
@@ -96,6 +103,12 @@ export async function scheduleVisitForLead(formData: FormData) {
     kind: "visit",
     body: `Visit scheduled: ${date} ${time} (${campus})`,
   });
+  await logActivity(supabase, session, {
+    panel: PANELS.visits,
+    action: "visit_scheduled",
+    leadId,
+    detail: `Visit scheduled for ${lead.name} at ${campus} on ${date} ${time}.`,
+  });
   revalidatePath("/visits");
 }
 
@@ -112,7 +125,7 @@ export async function updateVisitStatus(formData: FormData) {
   // Only the assigned officer or an admin may change a visit's status.
   const { data: existing } = await supabase
     .from("visits")
-    .select("id, lead_id, scheduled_for, assigned_officer_id")
+    .select("id, lead_id, lead_name, scheduled_for, status, assigned_officer_id")
     .eq("id", id)
     .single();
   if (!existing) return;
@@ -160,6 +173,12 @@ export async function updateVisitStatus(formData: FormData) {
       );
     }
   }
+  await logActivity(supabase, session, {
+    panel: PANELS.visits,
+    action: "visit_status_changed",
+    leadId: visit?.lead_id ?? existing.lead_id ?? null,
+    detail: `Visit status changed for ${existing.lead_name || "lead"}: ${existing.status || "—"} → ${status}.`,
+  });
   revalidatePath("/visits");
   revalidatePath("/walk-in-worklist");
   revalidatePath("/walk-in-admin");

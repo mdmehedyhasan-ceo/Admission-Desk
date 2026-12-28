@@ -6,6 +6,12 @@ import { useRouter } from "next/navigation";
 import { Card, Badge } from "@/components/ui";
 import { SOURCES } from "@/lib/constants";
 import {
+  findTeamMember,
+  teamMemberLabel,
+  teamMemberOptionValue,
+  type TeamMember,
+} from "@/lib/team-member-options";
+import {
   updateStudentContact,
   type UpdateStudentContactResult,
 } from "@/app/(app)/leads/[id]/actions";
@@ -27,9 +33,17 @@ import {
 /*   leads.whatsapp_on_mobile (20261226-add-lead-parity.sql),          */
 /* referrer -> leads.referrer_name (20261226-lead-detail-parity.sql    */
 /*   §2, falling back to admissions.referred_by when an admissions    */
-/*   row exists). Added By / Education Counselor have no column and   */
-/*   are NOT editable here — they still show as "--" (see the note    */
-/*   under the card).                                                  */
+/*   row exists). Education Counselor has no column and shows as      */
+/*   "--". Owner / Added By (2026-12-28): the pickers list ALL Active  */
+/*   employees from the directory (teamMembers prop) — including       */
+/*   employees with no CRM login yet, labelled "(no CRM login yet)".   */
+/*   With a login the save sets owner_id (+ added_by_id); without one  */
+/*   it sets owner_employee_id (+ added_by_employee_id) and leaves the */
+/*   auth id NULL — but only after proposal migration                  */
+/*   20261228-lead-owner-employee.sql runs. Until then a no-login pick */
+/*   is refused by the save action with an honest message naming the   */
+/*   migration, and a with-login pick works exactly as before (see     */
+/*   src/lib/lead-owner.ts).                                           */
 /* "Reason for source change" (DataBrandix modal) shows only when the */
 /* source is changed. There is NO finance-history store in this CRM   */
 /* (grep: no finance_history in supabase/ or src/), so the reason is  */
@@ -68,12 +82,19 @@ export interface StudentContactLead {
   whatsappOnMobile: boolean;
   owner: { id: string; full_name: string; role: string } | null;
   ownerRoleLabel: string | null;
-}
-
-export interface OfficerOption {
-  id: string;
-  full_name: string;
-  role: string;
+  /** Roster owner when owner_id is NULL (no-login assignment). */
+  ownerEmployee: {
+    employeeId: string;
+    name: string;
+    designation: string;
+    employeeCode: string | null;
+    hasProfile: boolean;
+  } | null;
+  ownerEmployeeId: string | null;
+  /** Stored added_by_name, falling back to the first note's author. */
+  addedByName: string;
+  /** Picker value ("emp:<id>" / "auth:<id>") pre-selecting Added By. */
+  addedByValue: string;
 }
 
 function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -121,12 +142,13 @@ function EditIcon() {
 
 export function StudentContactEditCard({
   lead,
-  officers,
+  teamMembers,
   writable,
   isAdmin,
 }: {
   lead: StudentContactLead;
-  officers: OfficerOption[];
+  /** All Active employees (fetchTeamMembers) — owner / Added By options. */
+  teamMembers: TeamMember[];
   writable: boolean;
   isAdmin: boolean;
 }) {
@@ -138,7 +160,16 @@ export function StudentContactEditCard({
   const [source, setSource] = useState(lead.source);
   const [sourceReason, setSourceReason] = useState("");
   const [referrer, setReferrer] = useState(lead.referrer === "--" ? "" : lead.referrer);
-  const [ownerId, setOwnerId] = useState(lead.owner?.id ?? "");
+  // Owner picker value: roster id when the lead has one, else the login id.
+  const initialOwnerValue = lead.ownerEmployeeId
+    ? `emp:${lead.ownerEmployeeId}`
+    : lead.owner?.id
+      ? `auth:${lead.owner.id}`
+      : "";
+  const [ownerId, setOwnerId] = useState(initialOwnerValue);
+  const [addedBy, setAddedBy] = useState(lead.addedByValue);
+  const selectedOwner = findTeamMember(teamMembers, ownerId);
+  const selectedAddedBy = findTeamMember(teamMembers, addedBy);
   const [guardianName, setGuardianName] = useState(lead.guardianName);
   const [guardianPhone, setGuardianPhone] = useState(lead.guardianPhone);
   const [whatsappOnMobile, setWhatsappOnMobile] = useState(lead.whatsappOnMobile);
@@ -161,7 +192,8 @@ export function StudentContactEditCard({
     setSource(lead.source);
     setSourceReason("");
     setReferrer(lead.referrer === "--" ? "" : lead.referrer);
-    setOwnerId(lead.owner?.id ?? "");
+    setOwnerId(initialOwnerValue);
+    setAddedBy(lead.addedByValue);
     setGuardianName(lead.guardianName);
     setGuardianPhone(lead.guardianPhone);
     setWhatsappOnMobile(lead.whatsappOnMobile);
@@ -220,17 +252,32 @@ export function StudentContactEditCard({
             </FieldRow>
             <FieldRow label="Reference (Referrer)">{lead.referrer}</FieldRow>
             <FieldRow label="Lead Owner">
-              {lead.owner ? (
+              {lead.ownerEmployee ? (
+                <span>
+                  <PersonValue
+                    name={lead.ownerEmployee.name}
+                    role={
+                      `${lead.ownerEmployee.designation}` +
+                      (lead.ownerEmployee.employeeCode ? ` (${lead.ownerEmployee.employeeCode})` : "")
+                    }
+                  />
+                  {!lead.ownerEmployee.hasProfile && (
+                    <span className="block text-xs text-amber-700 font-normal mt-0.5">
+                      No CRM login yet — cannot see this lead until they register and are approved.
+                    </span>
+                  )}
+                </span>
+              ) : lead.owner ? (
                 <PersonValue name={lead.owner.full_name} role={lead.ownerRoleLabel} />
               ) : (
                 "Unassigned"
               )}
             </FieldRow>
-            <FieldRow label="Added By">--</FieldRow>
+            <FieldRow label="Added By">{lead.addedByName || "--"}</FieldRow>
             <FieldRow label="Education Counselor">--</FieldRow>
           </dl>
           <p className="text-xs text-slate-500 mt-2">
-            Added By and Education Counselor are not stored in the CRM yet, so they show as --.
+            Education Counselor is not stored in the CRM yet, so it shows as --.
           </p>
           <div className="mt-3 pt-3 border-t border-slate-100">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -375,25 +422,77 @@ export function StudentContactEditCard({
             <div>
               <label className={labelCls} htmlFor="sc-owner">Lead Owner</label>
               {isAdmin ? (
-                <select
-                  id="sc-owner"
-                  name="owner_id"
-                  value={ownerId}
-                  onChange={(e) => setOwnerId(e.target.value)}
-                  className={inputCls}
-                >
-                  <option value="">Unassigned</option>
-                  {officers.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.full_name}
-                    </option>
-                  ))}
-                </select>
+                <>
+                  <select
+                    id="sc-owner"
+                    name="owner_id"
+                    value={ownerId}
+                    onChange={(e) => setOwnerId(e.target.value)}
+                    className={inputCls}
+                  >
+                    <option value="">Unassigned</option>
+                    {teamMembers.map((m) => (
+                      <option key={teamMemberOptionValue(m) || m.name} value={teamMemberOptionValue(m)}>
+                        {teamMemberLabel(m)}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedOwner && !selectedOwner.hasProfile && (
+                    <p className="mt-1.5 text-xs text-amber-700">
+                      This employee has no CRM login yet — they cannot see this lead until they
+                      register and are approved. The assignment is recorded in the roster.
+                    </p>
+                  )}
+                </>
               ) : (
                 <p className="text-sm text-slate-700 py-2">
-                  {lead.owner ? lead.owner.full_name : "Unassigned"}
+                  {lead.ownerEmployee?.name ?? (lead.owner ? lead.owner.full_name : "Unassigned")}
                   <span className="block text-xs text-slate-500">
                     Only a Super Admin or Coordinator can change the Lead Owner.
+                  </span>
+                </p>
+              )}
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="sc-added-by">Added By</label>
+              {isAdmin ? (
+                <>
+                  {/* The select carries a name only when the admin actually
+                      changed it, so an untouched value is never submitted
+                      as a change (leads created before Added By was stored
+                      have nothing on the row to compare against). */}
+                  <select
+                    id="sc-added-by"
+                    name={addedBy !== lead.addedByValue ? "added_by" : undefined}
+                    value={addedBy}
+                    onChange={(e) => setAddedBy(e.target.value)}
+                    className={inputCls}
+                  >
+                    <option value="">--</option>
+                    {teamMembers.map((m) => (
+                      <option key={teamMemberOptionValue(m) || m.name} value={teamMemberOptionValue(m)}>
+                        {teamMemberLabel(m)}
+                      </option>
+                    ))}
+                  </select>
+                  {addedBy !== lead.addedByValue && (
+                    <input type="hidden" name="added_by_old_name" value={lead.addedByName} />
+                  )}
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    Changing Added By keeps the original in the timeline history.
+                  </p>
+                  {selectedAddedBy && !selectedAddedBy.hasProfile && (
+                    <p className="mt-1 text-xs text-amber-700">
+                      This employee has no CRM login yet — they cannot see this lead until they
+                      register and are approved. The assignment is recorded in the roster.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-slate-700 py-2">
+                  {lead.addedByName || "--"}
+                  <span className="block text-xs text-slate-500">
+                    Only a Super Admin can change Added By.
                   </span>
                 </p>
               )}

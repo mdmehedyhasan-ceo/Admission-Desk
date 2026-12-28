@@ -6,6 +6,7 @@ import { isContactLogRow, parseContactBody } from "@/components/leads/log-contac
 import { STAGE_FILTER_OPTIONS } from "@/components/leads/StagePill";
 import { relativeTime } from "@/components/leads/format";
 import type { LeadStage } from "@/lib/types";
+import { programShortCode } from "@/lib/programs";
 import { MyCallsTable, type MyCallRow } from "./MyCallsTable";
 
 export const dynamic = "force-dynamic";
@@ -756,7 +757,7 @@ export default async function MyCallsPage({
             <option value="">Program · All</option>
             {programs.map((p) => (
               <option key={p} value={p}>
-                {p}
+                {programShortCode(p)}
               </option>
             ))}
           </select>

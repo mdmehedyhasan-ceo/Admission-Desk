@@ -11,6 +11,7 @@ import {
   createRate,
   deleteRate,
 } from "./actions";
+import { programShortCode } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -307,7 +308,7 @@ export default async function FeeSettingsPage({
                     {rates.map((r, i) => (
                       <tr key={r.id} className="border-b last:border-0">
                         <td className="py-2 pr-2">{i + 1}</td>
-                        <td className="py-2 pr-2 font-semibold">{r.program}</td>
+                        <td className="py-2 pr-2 font-semibold">{r.program ? programShortCode(r.program) : "—"}</td>
                         <td className="py-2 pr-2">{r.level}</td>
                         <td className="py-2 pr-2">{money(r.admission_fee)}</td>
                         <td className="py-2 pr-2">{money(r.waiver)}</td>

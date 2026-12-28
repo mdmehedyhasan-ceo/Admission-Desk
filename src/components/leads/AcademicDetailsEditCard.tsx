@@ -4,6 +4,7 @@ import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, Badge } from "@/components/ui";
 import { CAMPUSES, PROGRAMS } from "@/lib/constants";
+import { programShortCode } from "@/lib/programs";
 import {
   updateAcademicDetails,
   type UpdateAcademicDetailsResult,
@@ -228,7 +229,7 @@ export function AcademicDetailsEditCard({
               )}
             </FieldRow>
             <FieldRow label="Interested Program">
-              {lead.program ? <Badge tone="blue">{lead.program}</Badge> : "--"}
+              {lead.program ? <Badge tone="blue">{programShortCode(lead.program)}</Badge> : "--"}
             </FieldRow>
             <FieldRow label="Qualification">{lead.qualificationType || "--"}</FieldRow>
             <FieldRow label="Preferred Campus">

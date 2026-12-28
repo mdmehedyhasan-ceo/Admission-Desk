@@ -4,6 +4,7 @@ import { requireUser, canSeeAllLeads } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState } from "@/components/ui";
 import { fmtDate, fmtBDT, fmtNum, fmtMonthLabel, monthRange, todayDhaka, btnBlue, btnGhostSmall } from "../support-desk/en-format";
 import { PROGRAMS, MONTHLY_ADMISSION_TARGET } from "@/lib/constants";
+import { programShortCode } from "@/lib/programs";
 import type { Admission, Lead } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -187,7 +188,7 @@ export default async function AdmissionsPage({
             <select id="program" name="program" defaultValue={program} className="rounded-xl border border-slate-300 px-2 py-2 bg-white text-sm">
               <option value="">All Programs</option>
               {PROGRAMS.map((p) => (
-                <option key={p} value={p}>{p}</option>
+                <option key={p} value={p}>{programShortCode(p)}</option>
               ))}
             </select>
           </div>
@@ -401,7 +402,7 @@ export default async function AdmissionsPage({
                         {a.student_name}
                         {a.su_id ? <span className="block text-xs font-normal text-slate-500">{a.su_id}</span> : ""}
                       </td>
-                      <td className="py-2.5 pr-2">{a.program}</td>
+                      <td className="py-2.5 pr-2">{a.program ? programShortCode(a.program) : "—"}</td>
                       <td className="py-2.5 pr-2">{lead ? SOURCE_LABELS_EN[lead.source] ?? lead.source : "—"}</td>
                       <td className="py-2.5 pr-2">
                         <Badge tone={a.type === "fresh" ? "green" : "blue"}>{a.type === "fresh" ? "Fresh" : "Referral"}</Badge>

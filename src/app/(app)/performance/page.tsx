@@ -2,6 +2,7 @@ import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canSeeAllLeads } from "@/lib/auth";
 import { PageTitle, Card, StatCard, EmptyState, btnGhost } from "@/components/ui";
+import { programLabel, programShortCode } from "@/lib/programs";
 import type { LeaderboardRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -144,7 +145,7 @@ export default async function PerformancePage({
   // Admissions by program in range.
   const byProgram = new Map<string, number>();
   (myAdmissions ?? []).forEach((a) => {
-    const p = a.program || "Not specified";
+    const p = programShortCode(a.program || "Not specified");
     byProgram.set(p, (byProgram.get(p) ?? 0) + 1);
   });
   const programRows = [...byProgram.entries()].sort((a, b) => b[1] - a[1]);
@@ -278,7 +279,8 @@ export default async function PerformancePage({
           <ul className="divide-y text-sm">
             {programRows.map(([program, n]) => (
               <li key={program} className="py-2 flex items-center justify-between">
-                <span className="font-medium">{program}</span>
+                {/* Individual report: full program name, not the short code. */}
+                <span className="font-medium">{programLabel(program, "full")}</span>
                 <span className="font-bold">{n}</span>
               </li>
             ))}

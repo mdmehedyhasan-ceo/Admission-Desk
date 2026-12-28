@@ -4,6 +4,7 @@ import { requireUser, canSeeAllLeads } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState } from "@/components/ui";
 import type { Lead } from "@/lib/types";
 import { assignLead } from "./actions";
+import { programShortCode } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -319,7 +320,7 @@ export default async function DistributionPage({
                           {l.name}
                         </Link>
                       </td>
-                      <td className="px-4 py-3">{l.program || "—"}</td>
+                      <td className="px-4 py-3">{l.program ? programShortCode(l.program) : "—"}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{l.mobile}</td>
                       <td className="px-4 py-3">{SOURCE_LABELS_EN[l.source] ?? l.source}</td>
                       <td className="px-4 py-3">{l.owner_name || "—"}</td>
@@ -416,7 +417,7 @@ export default async function DistributionPage({
                           </Link>
                           {stale && <Badge tone="red">Stale</Badge>}
                         </td>
-                        <td className="px-4 py-3">{l.program || "—"}</td>
+                        <td className="px-4 py-3">{l.program ? programShortCode(l.program) : "—"}</td>
                         <td className="px-4 py-3 whitespace-nowrap">{l.mobile}</td>
                         <td className="px-4 py-3">{SOURCE_LABELS_EN[l.source] ?? l.source}</td>
                         <td className="px-4 py-3 whitespace-nowrap">{fmtDate(l.created_at)}</td>

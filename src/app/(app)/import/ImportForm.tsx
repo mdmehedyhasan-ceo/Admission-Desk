@@ -3,6 +3,7 @@
 import { useActionState, useRef, useState } from "react";
 import { importLeads, type ImportResult } from "./actions";
 import { PageTitle, Card, Badge, EmptyState } from "@/components/ui";
+import { programShortCode } from "@/lib/programs";
 
 interface PreviewRow {
   name: string;
@@ -172,7 +173,7 @@ export default function ImportForm() {
                   <tr key={i} className="border-b">
                     <td className="py-2 pr-2">{r.name}</td>
                     <td className="py-2 pr-2">{r.mobile}</td>
-                    <td className="py-2 pr-2">{r.program}</td>
+                    <td className="py-2 pr-2">{r.program ? programShortCode(r.program) : "—"}</td>
                     <td className="py-2 pr-2">{r.stage}</td>
                     <td className="py-2">{r.source}</td>
                   </tr>

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canSeeAllLeads, canWrite, type SessionUser } from "@/lib/auth";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 export interface BadContactsActionResult {
   ok: boolean;
@@ -84,6 +85,14 @@ export async function fixNumber(
     body: `Number fixed: ${oldMobile} → ${digits}. Handed back to ${ownerName} for follow-up.`,
   });
 
+  await logActivity(supabase, session, {
+    panel: PANELS.bad_contacts,
+    action: "number_fixed",
+    leadId,
+    leadMobile: digits,
+    detail: `Number fixed: ${oldMobile} → ${digits}. Handed back to ${ownerName} for follow-up.`,
+  });
+
   revalidatePath("/bad-contacts");
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
@@ -139,6 +148,13 @@ export async function cantFix(
       .update({ lost_reason: "Bad contact" })
       .eq("id", leadId);
   }
+
+  await logActivity(supabase, session, {
+    panel: PANELS.bad_contacts,
+    action: "number_cant_fix",
+    leadId,
+    detail: `Number could not be fixed. Handed back to ${ownerName}.`,
+  });
 
   revalidatePath("/bad-contacts");
   revalidatePath(`/leads/${leadId}`);

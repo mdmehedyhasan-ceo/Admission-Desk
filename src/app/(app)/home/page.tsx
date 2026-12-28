@@ -14,6 +14,7 @@ import DeskMonth from "@/components/desk/DeskMonth";
 import DeskOverview from "@/components/desk/DeskOverview";
 import DeskDetails from "@/components/desk/DeskDetails";
 import type { Lead, Visit } from "@/lib/types";
+import { programShortCode } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -236,7 +237,7 @@ export default async function HomePage({
     const { data: admRows } = await admQ;
     const byProgram = new Map<string, number>();
     for (const row of admRows ?? []) {
-      const program = row.program || "Unknown";
+      const program = programShortCode(row.program || "Unknown");
       byProgram.set(program, (byProgram.get(program) ?? 0) + 1);
     }
     reportRows = [...byProgram.entries()]
@@ -493,7 +494,7 @@ export default async function HomePage({
                             {l.name}
                           </span>
                           <span className="block text-xs text-slate-500">
-                            {l.program} • {l.mobile} •{" "}
+                            {l.program ? programShortCode(l.program) : "—"} • {l.mobile} •{" "}
                             {l.next_followup_at
                               ? formatDateTime(l.next_followup_at)
                               : "—"}

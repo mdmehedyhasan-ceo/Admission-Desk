@@ -25,6 +25,7 @@ import {
   type DealRow,
 } from "./deal-lib";
 import { createDeal, updateDeal, deleteDeal } from "./actions";
+import { programShortCode } from "@/lib/programs";
 
 export const dynamic = "force-dynamic";
 
@@ -151,7 +152,7 @@ export default async function DealsPage({
             {leadOptions.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.name}
-                {l.program ? ` — ${l.program}` : ""}
+                {l.program ? ` — ${programShortCode(l.program)}` : ""}
               </option>
             ))}
           </select>

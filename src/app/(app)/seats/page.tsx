@@ -3,6 +3,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite, canSeeAllLeads } from "@/lib/auth";
 import { PageTitle, Card, Badge, EmptyState, inputCls, labelCls } from "@/components/ui";
 import { PROGRAMS } from "@/lib/constants";
+import { programShortCode } from "@/lib/programs";
 import { createSeatBooking, updateSeatBooking } from "./actions";
 import {
   SEAT_STATUS_LABELS,
@@ -166,7 +167,7 @@ export default async function SeatsPage({
                         b.lead_name
                       )}
                     </td>
-                    <td className="py-2.5 pr-2">{b.program || "—"}</td>
+                    <td className="py-2.5 pr-2">{b.program ? programShortCode(b.program) : "—"}</td>
                     <td className="py-2.5 pr-2">{fmtMoney(b.target_amount)}</td>
                     <td className="py-2.5 pr-2">{fmtMoney(b.paid_amount)}</td>
                     <td className="py-2.5 pr-2">{fmtMoney(b.target_amount - b.paid_amount)}</td>
@@ -219,7 +220,7 @@ export default async function SeatsPage({
               <select id="lead_id" name="lead_id" className={inputCls}>
                 <option value="">— No lead —</option>
                 {(leads ?? []).map((l) => (
-                  <option key={l.id} value={l.id}>{l.name} ({l.program})</option>
+                  <option key={l.id} value={l.id}>{l.name} ({programShortCode(l.program ?? "")})</option>
                 ))}
               </select>
             </div>

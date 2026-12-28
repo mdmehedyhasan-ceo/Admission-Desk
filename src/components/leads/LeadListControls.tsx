@@ -25,10 +25,13 @@ export function RefreshButton() {
 
 /**
  * Dark navy "More Options" dropdown.
- * Export CSV links to /import (the CSV import/export page).
+ * Export CSV downloads the currently filtered leads list as CSV
+ * (/leads/export, with the list's filters in the link). It used to link to
+ * /import, but that page is CSV *import* from DataBrandix, not a leads
+ * export — so there is exactly ONE leads CSV export: /leads/export.
  * "Bulk stage" has no bulk-update flow yet, so it links back to /leads as a stub.
  */
-export function MoreOptionsMenu() {
+export function MoreOptionsMenu({ exportHref = "/leads/export" }: { exportHref?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
@@ -55,7 +58,7 @@ export function MoreOptionsMenu() {
             className="absolute right-0 z-20 mt-2 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
           >
             <a
-              href="/import"
+              href={exportHref}
               role="menuitem"
               className="block px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-100"
               onClick={() => setOpen(false)}

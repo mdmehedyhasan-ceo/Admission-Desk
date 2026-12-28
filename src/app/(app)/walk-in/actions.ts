@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite, canSeeAllLeads } from "@/lib/auth";
 import { normaliseMobile } from "@/lib/format";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 /**
  * Save a walk-in visit. There is no walk-in table: a walk-in is stored as
@@ -81,6 +82,21 @@ export async function createWalkIn(formData: FormData) {
     author_name: session.profile?.full_name ?? "",
     kind: "visit",
     body: `Walk-in visit registered at ${campus} on ${date} ${time}.`,
+  });
+
+  await logActivity(supabase, session, {
+    panel: PANELS.visits,
+    action: "walkin_created",
+    leadId: lead.id,
+    leadMobile: mobile,
+    detail: `Walk-in visit registered for ${name} at ${campus} on ${date} ${time}.`,
+  });
+  await logActivity(supabase, session, {
+    panel: PANELS.leads,
+    action: "lead_created",
+    leadId: lead.id,
+    leadMobile: mobile,
+    detail: `Lead created: ${name} (${program}).`,
   });
 
   revalidatePath("/walk-in");

@@ -1,0 +1,32 @@
+-- ============================================================================
+-- PROPOSAL-ONLY / NOT RUN
+-- File: 20261227-lead-export-columns.sql
+--
+-- Purpose: add the missing `hons_gpa` column to public.leads so the
+-- Admission Desk CRM leads CSV export can fill its "Hons" column.
+--
+-- Why it is needed: the export's 7-column header (owner's own words,
+-- corrected 2026-12-27) is:
+--   Student Name, Mobile Number, SSC, HSC, Diploma, Hons,
+--   Interested Program
+-- and the decided column mapping is:
+--   Student Name        -> leads.name
+--   Mobile Number       -> leads.mobile
+--   SSC                 -> leads.ssc_gpa      (single SSC column = SSC GPA;
+--                                              proposal-only, 20261225-databrandix-parity.sql)
+--   HSC                 -> leads.hsc_gpa      (proposal-only, 20261225-databrandix-parity.sql)
+--   Diploma             -> leads.diploma_cgpa (proposal-only, 20261225-databrandix-parity.sql)
+--   Hons                -> leads.hons_gpa     (THIS migration - no column existed yet)
+--   Interested Program  -> program short code (e.g. ME, CSE)
+--
+-- (Superseded: an earlier draft assumed the screenshot's repeated "SSC"
+-- was three columns — GPA, Board, Year. The owner corrected this on
+-- 2026-12-27: there is ONE SSC column, holding the SSC GPA.)
+--
+-- The export works WITHOUT this migration: the Hons cell is simply left
+-- empty for every row until it runs. Do not run this file until the owner
+-- approves it.
+-- ============================================================================
+
+alter table public.leads
+  add column if not exists hons_gpa numeric(4, 2);

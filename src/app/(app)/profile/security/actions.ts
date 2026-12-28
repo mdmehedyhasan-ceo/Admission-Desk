@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth";
 import { isValidPassword } from "@/lib/format";
+import { logActivity, PANELS } from "@/lib/activity-log";
 
 export interface SecurityActionResult {
   ok: boolean;
@@ -53,6 +54,12 @@ export async function changePassword(
     return { ok: false, error: "Password was not changed: " + error.message };
   }
 
+  await logActivity(supabase, session, {
+    panel: PANELS.auth,
+    action: "password_changed",
+    detail: "Password changed.",
+  });
+
   await supabase.auth.signOut();
   return {
     ok: true,
@@ -75,5 +82,10 @@ export async function setTwoFactor(formData: FormData) {
     .from("profiles")
     .update({ two_factor_enabled: enabled })
     .eq("id", session.authId);
+  await logActivity(supabase, session, {
+    panel: PANELS.settings,
+    action: "settings_changed",
+    detail: `Two-factor authentication ${enabled ? "enabled" : "disabled"} (Security Settings).`,
+  });
   revalidatePath("/profile/security");
 }
