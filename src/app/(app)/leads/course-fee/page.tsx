@@ -125,6 +125,7 @@ export default async function CourseFeePage({
       leadName={leadName}
       prefill={prefill}
       writable={canWrite(session)}
+      userKey={session.authId}
     />
   );
 }

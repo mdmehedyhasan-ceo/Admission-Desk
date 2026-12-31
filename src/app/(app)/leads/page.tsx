@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { requireUser, canWrite } from "@/lib/auth";
+import { requirePermission } from "@/lib/roles";
 import {
   applyLeadFilters,
   applyLeadSort,
@@ -50,6 +51,11 @@ export default async function LeadsPage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const session = await requireUser();
+  // Leads list needs the leads VIEW permission. Social Media
+  // Assistants have leads create-only (no view), so they are sent to
+  // the access-denied page instead of ever seeing the list — the Add
+  // Lead form redirects them to /leads/new/added instead.
+  await requirePermission(session, "leads", "view");
   const writable = canWrite(session);
   const params = await searchParams;
   const supabase = await createServerSupabase();
@@ -201,6 +207,14 @@ export default async function LeadsPage({
                         <Link href={`/leads/${l.id}`} className="font-semibold text-blue-600 hover:underline">
                           {l.name}
                         </Link>
+                        {l.owner_name?.trim() ? (
+                          <span className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                            </svg>
+                            {l.owner_name.trim()}
+                          </span>
+                        ) : null}
                       </td>
                       <td className="px-3 py-3"><StagePill stage={l.stage} /></td>
                       <td className="px-3 py-3">{deriveStudentType(l.source)}</td>
