@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser, canWrite, isSocialMediaAssistant, type SessionUser } from "@/lib/auth";
+import { requireUser, canWrite, type SessionUser } from "@/lib/auth";
 import { isValidMobile, normaliseMobile, phoneDedupeKey } from "@/lib/format";
 import { canAdmit } from "@/lib/can-admit";
 import { LOST_REASONS, PROGRAMS, SOURCE_LABELS } from "@/lib/constants";
@@ -269,20 +269,11 @@ function isAdmin(session: SessionUser): boolean {
 }
 
 /** Officers may act only on their own leads (or unassigned ones); admins on any.
- * Social Media Assistants may NOT act on any lead — not even one they
- * added themselves. Their role is add-only: canWrite() is true for
- * them (they are not viewers), and without this explicit deny the
- * owner check below would let them act on their own leads. Every
- * lead-detail server action funnels through this helper (Log Contact,
- * stage / lost / follow-up / visit, Admission Journey, Student Contact,
- * Career & University, Academic Details), except reassignOfficer
- * (admin-only) and the admit move (canAdmit — SMA excluded by
- * omission there too). */
+ */
 async function canActOnLead(
   session: SessionUser,
   lead: { owner_id: string | null }
 ): Promise<boolean> {
-  if (isSocialMediaAssistant(session)) return false;
   if (!canWrite(session)) return false;
   if (isAdmin(session)) return true;
   return lead.owner_id === null || lead.owner_id === session.authId;
@@ -1014,11 +1005,6 @@ export async function getLogContactContext(
   leadId: string
 ): Promise<{ ok: boolean; error?: string; context?: LogContactContext }> {
   const session = await requireUser();
-  // Read-only lead data (stage + contact history) — Social Media
-  // Assistants cannot view lead detail, so they get nothing here either.
-  if (isSocialMediaAssistant(session)) {
-    return { ok: false, error: "Social Media Assistants cannot view lead details." };
-  }
   if (!leadId) return { ok: false, error: "Lead is missing." };
 
   const supabase = await createServerSupabase();
