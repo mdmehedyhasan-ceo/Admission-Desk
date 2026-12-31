@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { requireUser, canWrite, type SessionUser } from "@/lib/auth";
+import { requireUser, canWrite, isSocialMediaAssistant, type SessionUser } from "@/lib/auth";
 import { isValidMobile, normaliseMobile, phoneDedupeKey } from "@/lib/format";
 import { canAdmit } from "@/lib/can-admit";
 import { LOST_REASONS, PROGRAMS, SOURCE_LABELS } from "@/lib/constants";
@@ -56,6 +56,20 @@ import { logActivity, PANELS } from "@/lib/activity-log";
  *     The Action-menu "Change Stage" path may NOT admit: it offers no
  *     admission-policy choice, so changeStageDetail rejects stage
  *     "admitted" and the dropdown no longer lists it.
+ *   - Admit also takes a booking amount (owner, 2026-12-31), MANDATORY
+ *     on Admit (owner, 2026-12-31): under the admission fee (Main Policy
+ *     → ৳12,500) the officer enters a booking amount and submits; an
+ *     empty amount is rejected. The amount must be positive and not
+ *     exceed the fee, and it is saved as a seat_bookings row (target =
+ *     the fee, paid = the amount) so it shows on the Seat Bookings page.
+ *     The other two policies have no known fee, so a booking under them
+ *     is recorded in the timeline note only — no seat booking row, whose
+ *     target would be invented.
+ *   - Owner rule (2026-12-31, visit flow only — NOT DataBrandix parity):
+ *     a Negative OR Declined prospect may only stay or be marked Visited
+ *     in the walk-in flow; Admit and Reschedule Visit are hidden in the
+ *     blue "Move to stage" box and rejected server-side. The amber-box
+ *     Declined → Lost flow (MOVE_BY_PROSPECTS) is untouched.
  */
 
 export interface LeadDetailActionResult {
@@ -146,6 +160,21 @@ const OUTCOMES = [
  * an "Admission Policy: …" line in the contact body.
  */
 const ADMISSION_POLICIES = ["40% Waiver Policy", "Main Policy", "Sister Concern"] as const;
+
+/**
+ * Admission fee (৳) per policy for the Admit → Booking flow (owner,
+ * 2026-12-31). Only Main Policy's fee is known: ৳12,500. The other two
+ * policies have NO fee recorded here — do not guess them from the fee
+ * sheet (its sister-concern figures do not map cleanly onto these three
+ * Admit labels). The booking amount is capped at the fee where the fee
+ * is known; where it is not known the booking is recorded in the
+ * timeline note only (no seat_bookings row: its target would be
+ * invented). Must match ADMISSION_FEES in
+ * components/leads/LogContactModal.tsx.
+ */
+const ADMISSION_FEES: Record<string, number> = {
+  "Main Policy": 12500,
+};
 
 const CAMPUSES = ["panthapath", "mohakhali", "uttara"] as const;
 
@@ -239,11 +268,21 @@ function isAdmin(session: SessionUser): boolean {
   return role === "super_admin" || role === "coordinator";
 }
 
-/** Officers may act only on their own leads (or unassigned ones); admins on any. */
+/** Officers may act only on their own leads (or unassigned ones); admins on any.
+ * Social Media Assistants may NOT act on any lead — not even one they
+ * added themselves. Their role is add-only: canWrite() is true for
+ * them (they are not viewers), and without this explicit deny the
+ * owner check below would let them act on their own leads. Every
+ * lead-detail server action funnels through this helper (Log Contact,
+ * stage / lost / follow-up / visit, Admission Journey, Student Contact,
+ * Career & University, Academic Details), except reassignOfficer
+ * (admin-only) and the admit move (canAdmit — SMA excluded by
+ * omission there too). */
 async function canActOnLead(
   session: SessionUser,
   lead: { owner_id: string | null }
 ): Promise<boolean> {
+  if (isSocialMediaAssistant(session)) return false;
   if (!canWrite(session)) return false;
   if (isAdmin(session)) return true;
   return lead.owner_id === null || lead.owner_id === session.authId;
@@ -320,6 +359,19 @@ export async function logContact(
   if (!leadId) return { ok: false, error: "Lead is missing." };
   if (!CHANNELS.includes(channel)) return { ok: false, error: "Please select a channel." };
   if (!OUTCOMES.includes(outcome)) return { ok: false, error: "Please select an outcome." };
+  // Owner rule (2026-12-31, NOT DataBrandix parity): a Physical Visit
+  // allows only the two in-person outcomes — the modal hides the rest,
+  // and the server rejects any other outcome here.
+  if (
+    channel === "physical_visit" &&
+    outcome !== "Sudden Walk-in Visit" &&
+    outcome !== "One-to-one session (met in person)"
+  ) {
+    return {
+      ok: false,
+      error: "A Physical Visit only allows Sudden Walk-in Visit or One-to-one session (met in person).",
+    };
+  }
   if (outcome === "Sudden Walk-in Visit" && channel !== "physical_visit") {
     return { ok: false, error: "Sudden Walk-in Visit is only available for a Physical Visit." };
   }
@@ -347,9 +399,19 @@ export async function logContact(
   // Walk-in flow (Physical Visit + Sudden Walk-in Visit) bypasses the
   // prospects-gated moves: Visited / Admit / Reschedule Visit are open
   // whatever the prospect rating is (screenshot 4–5 show Maybe with them).
+  // Owner rule (2026-12-31, visit flow only — NOT DataBrandix parity):
+  // a Negative OR Declined prospect may only stay or be marked Visited;
+  // Admit and Reschedule Visit are rejected. The amber-box handover gate
+  // below (prospects !== "positive") is untouched, as is
+  // MOVE_BY_PROSPECTS — so Declined → Lost still works.
   const isVisitFlow = channel === "physical_visit" && outcome === "Sudden Walk-in Visit";
   const VISIT_FLOW_MOVES = ["stay", "visited", "admitted", "visit_scheduled"];
-  const allowedMoves = isVisitFlow ? VISIT_FLOW_MOVES : (MOVE_BY_PROSPECTS[prospects] ?? []);
+  const allowedMoves =
+    isVisitFlow && (prospects === "negative" || prospects === "declined")
+      ? ["stay", "visited"]
+      : isVisitFlow
+        ? VISIT_FLOW_MOVES
+        : (MOVE_BY_PROSPECTS[prospects] ?? []);
   if (!allowedMoves.includes(move)) {
     return { ok: false, error: "That stage move is not available for this prospect rating." };
   }
@@ -358,6 +420,34 @@ export async function logContact(
   }
   if (move === "admitted" && !(ADMISSION_POLICIES as readonly string[]).includes(admissionPolicy)) {
     return { ok: false, error: "Please select an admission policy." };
+  }
+  // Booking under the admission fee (owner, 2026-12-31): MANDATORY on
+  // Admit (owner, 2026-12-31) — an empty amount is rejected, so an Admit
+  // always carries a booking. A given amount must be a positive whole
+  // number of taka, and where the policy's fee is known it must not
+  // exceed that fee (the booking is "under" the fee). The cap is an
+  // interpretation of the owner's wording, not a stated limit — he can
+  // correct it.
+  const bookingAmountRaw = String(formData.get("booking_amount") ?? "").trim();
+  let bookingAmount: number | null = null;
+  if (move === "admitted") {
+    if (bookingAmountRaw === "") {
+      return { ok: false, error: "Booking amount is required to admit this student." };
+    }
+    if (!/^\d+$/.test(bookingAmountRaw)) {
+      return { ok: false, error: "Booking amount must be a whole number of taka." };
+    }
+    bookingAmount = parseInt(bookingAmountRaw, 10);
+    if (bookingAmount <= 0) {
+      return { ok: false, error: "Booking amount must be more than ৳0." };
+    }
+    const admissionFee = ADMISSION_FEES[admissionPolicy];
+    if (admissionFee !== undefined && bookingAmount > admissionFee) {
+      return {
+        ok: false,
+        error: `Booking amount cannot be more than the admission fee (৳${admissionFee.toLocaleString("en-US")}).`,
+      };
+    }
   }
   let rescheduleAt: string | null = null;
   if (isVisitFlow && move === "visit_scheduled") {
@@ -640,6 +730,62 @@ export async function logContact(
         detail: `Admitted by ${authorName} via ${admissionSource === "handover" ? "handover" : "walk-in (on campus)"} under ${admissionPolicy}.`,
       });
     }
+
+    // Booking under the admission fee (owner, 2026-12-31). The
+    // seat_bookings table is live (supabase/schema.sql) with exactly the
+    // columns this needs — target_amount (the fee), paid_amount (the
+    // booking), status, policy, booked_by — so no migration is needed.
+    // The row shows on the Seat Bookings page (Target / Paid / Balance).
+    // Where the fee is known the booking is a real seat booking; where
+    // it is not known (40% Waiver Policy, Sister Concern) the amount is
+    // recorded in the timeline note only — a seat booking without a
+    // known target would invent one.
+    if (bookingAmount !== null) {
+      const admissionFee = ADMISSION_FEES[admissionPolicy];
+      if (admissionFee !== undefined) {
+        const { error: bookingError } = await supabase.from("seat_bookings").insert({
+          lead_id: leadId,
+          lead_name: lead.name ?? "",
+          program: lead.program ?? "",
+          target_amount: admissionFee,
+          paid_amount: bookingAmount,
+          status: bookingAmount >= admissionFee ? "ready" : "waiting",
+          policy: admissionPolicy,
+          booked_by: authorName,
+        });
+        if (bookingError) {
+          return {
+            ok: false,
+            error: "Lead admitted but the seat booking could not be created: " + bookingError.message,
+          };
+        }
+        await supabase.from("lead_notes").insert({
+          lead_id: leadId,
+          author_id: session.authId,
+          author_name: authorName,
+          kind: "system",
+          body: `Seat booking: ৳${bookingAmount.toLocaleString("en-US")} paid of ৳${admissionFee.toLocaleString("en-US")} admission fee (${admissionPolicy}).`,
+          outcome: "",
+        });
+        await logActivity(supabase, session, {
+          panel: PANELS.seats,
+          action: "seat_booked",
+          leadId,
+          leadMobile: lead.mobile ?? "",
+          detail: `Seat booked for ${lead.name ?? ""} (${lead.program ?? "—"}): paid ৳${bookingAmount} of ৳${admissionFee} (${admissionPolicy}).`,
+        });
+        revalidatePath("/seats");
+      } else {
+        await supabase.from("lead_notes").insert({
+          lead_id: leadId,
+          author_id: session.authId,
+          author_name: authorName,
+          kind: "system",
+          body: `Booking of ৳${bookingAmount.toLocaleString("en-US")} recorded under ${admissionPolicy} — admission fee not set yet, so no seat booking was created.`,
+          outcome: "",
+        });
+      }
+    }
   }
 
   if (isVisitFlow) {
@@ -867,7 +1013,12 @@ export interface LogContactContext {
 export async function getLogContactContext(
   leadId: string
 ): Promise<{ ok: boolean; error?: string; context?: LogContactContext }> {
-  await requireUser();
+  const session = await requireUser();
+  // Read-only lead data (stage + contact history) — Social Media
+  // Assistants cannot view lead detail, so they get nothing here either.
+  if (isSocialMediaAssistant(session)) {
+    return { ok: false, error: "Social Media Assistants cannot view lead details." };
+  }
   if (!leadId) return { ok: false, error: "Lead is missing." };
 
   const supabase = await createServerSupabase();

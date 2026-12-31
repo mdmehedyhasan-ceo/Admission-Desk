@@ -166,7 +166,16 @@ function normalizeChannel(channel: Channel): ChannelValue {
  * Legacy outcomes "Call back later" / "Not Interested" were removed
  * 2026-12-26 (see actions.ts).
  * "Wrong number" uses the screenshot's lowercase-n casing.
+ *
+ * Owner rule (2026-12-31, NOT DataBrandix parity — the deep dive records
+ * no per-channel outcome hiding): when Channel is Physical Visit the
+ * outcome list is filtered to exactly the two in-person outcomes below
+ * (hidden, not disabled); every other channel keeps the full list.
  */
+const PHYSICAL_VISIT_OUTCOMES = [
+  "Sudden Walk-in Visit",
+  "One-to-one session (met in person)",
+] as const;
 const OUTCOME_OPTIONS: {
   value: string;
   needsPhysicalVisit?: boolean;
@@ -197,6 +206,14 @@ const SUMMARY_COPY: Record<ChannelValue, { label: string; placeholder: string }>
 /** Admission policies for Physical Visit → Admit (screenshot 4). Static:
  * fee_policies holds semester policies, not these three names (see actions.ts). */
 const ADMISSION_POLICIES = ["40% Waiver Policy", "Main Policy", "Sister Concern"] as const;
+
+/** Admission fee (৳) per policy for the Admit → Booking flow (owner,
+ *  2026-12-31). Only Main Policy is known: ৳12,500. The other two fees
+ *  are NOT set — do not guess them from the fee sheet. Must match
+ *  ADMISSION_FEES in app/(app)/leads/[id]/actions.ts. */
+const ADMISSION_FEES: Record<string, number> = {
+  "Main Policy": 12500,
+};
 
 /** "Info Sent Items" pills in More details (deep dive §3.3). Must match
  *  INFO_SENT_ITEMS in app/(app)/leads/[id]/actions.ts. */
@@ -459,6 +476,10 @@ export function LogContactModal({
   // Physical Visit → Sudden Walk-in Visit flow (screenshots 4–5).
   const [visitMove, setVisitMove] = useState<VisitMove>("visited");
   const [admissionPolicy, setAdmissionPolicy] = useState("");
+  // Booking under the admission fee (owner, 2026-12-31): amount entered
+  // in the Admit section, submitted with the admission (see below).
+  // MANDATORY on Admit (owner, 2026-12-31) — empty is rejected.
+  const [bookingAmount, setBookingAmount] = useState("");
   const [visitDate, setVisitDate] = useState(todayISO());
   const [visitTime, setVisitTime] = useState("11:00");
   const [visitCampus, setVisitCampus] = useState("");
@@ -485,6 +506,7 @@ export function LogContactModal({
     setDetailsOpen(false);
     setVisitMove("visited");
     setAdmissionPolicy("");
+    setBookingAmount("");
     setVisitDate(todayISO());
     setVisitTime("11:00");
     setVisitCampus("");
@@ -528,7 +550,11 @@ export function LogContactModal({
   const visibleChannels = CHANNEL_OPTIONS.filter(
     (c) => !(isCounselor && c.value === "physical_visit")
   );
-  const visibleOutcomes = OUTCOME_OPTIONS.filter((o) => !(isCounselor && o.officerOnly));
+  const visibleOutcomes = OUTCOME_OPTIONS.filter((o) => !(isCounselor && o.officerOnly)).filter(
+    (o) =>
+      channel !== "physical_visit" ||
+      (PHYSICAL_VISIT_OUTCOMES as readonly string[]).includes(o.value)
+  );
   const handoverOfficers = (officers ?? []).filter((o) => o.role === "officer");
   /** Save is blocked while Academic & Results is incomplete (§3.3). */
   const academicBlocked = !!context && !context.academicComplete;
@@ -537,10 +563,20 @@ export function LogContactModal({
   // Drive the submitted `move` from the visit buttons while in the flow;
   // leaving the flow falls back to the prospects-gated "stay". Counselors
   // cannot admit, so a stray "admit" selection falls back to "visited".
+  // Owner rule (2026-12-31, blue box only): a Negative OR Declined
+  // prospect may not Admit or Reschedule — if the prospect becomes
+  // Negative / Declined while admit/reschedule is selected, fall back
+  // to "visited" so the hidden selection cannot resurrect when the flow
+  // is re-entered.
   useEffect(() => {
     if (isVisitFlow) {
+      const prospectBlocked =
+        (prospects === "negative" || prospects === "declined") &&
+        (visitMove === "admit" || visitMove === "reschedule");
+      const effectiveVisitMove = prospectBlocked ? "visited" : visitMove;
+      if (prospectBlocked) setVisitMove("visited");
       const effectiveMove =
-        !canAdmit && visitMove === "admit" ? "visited" : visitMove;
+        !canAdmit && effectiveVisitMove === "admit" ? "visited" : effectiveVisitMove;
       setMove(
         effectiveMove === "visited" ? "visited" : effectiveMove === "admit" ? "admitted" : "visit_scheduled"
       );
@@ -548,7 +584,7 @@ export function LogContactModal({
       setMove("stay");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isVisitFlow, visitMove, canAdmit]);
+  }, [isVisitFlow, visitMove, canAdmit, prospects]);
 
   if (!open) return null;
 
@@ -655,12 +691,27 @@ export function LogContactModal({
                         const next = e.target.value as ChannelValue;
                         setChannel(next);
                         // Outcomes tied to a channel are cleared when it changes.
+                        // Switching INTO Physical Visit clears any outcome that
+                        // is not one of the two in-person outcomes (owner rule
+                        // 2026-12-31) — a hidden value must not stay selected.
+                        // Clearing the outcome also exits the visit flow, so
+                        // reset the visit button to "visited": a stale
+                        // admit/reschedule must not resurrect if Sudden
+                        // Walk-in Visit is picked again later.
+                        if (
+                          next === "physical_visit" &&
+                          !(PHYSICAL_VISIT_OUTCOMES as readonly string[]).includes(outcome)
+                        ) {
+                          setOutcome("");
+                          setVisitMove("visited");
+                        }
                         if (
                           next !== "physical_visit" &&
                           (outcome === "Sudden Walk-in Visit" ||
                             outcome === "One-to-one session (met in person)")
                         ) {
                           setOutcome("");
+                          setVisitMove("visited");
                         }
                         if (
                           next !== "whatsapp_call" &&
@@ -691,7 +742,16 @@ export function LogContactModal({
                       id="log-outcome"
                       name="outcome"
                       value={outcome}
-                      onChange={(e) => setOutcome(e.target.value)}
+                      onChange={(e) => {
+                        const nextOutcome = e.target.value;
+                        setOutcome(nextOutcome);
+                        // Leaving the walk-in outcome exits the visit flow:
+                        // reset the visit button so a stale admit/reschedule
+                        // cannot resurrect if it is picked again later.
+                        if (nextOutcome !== "Sudden Walk-in Visit") {
+                          setVisitMove("visited");
+                        }
+                      }}
                       className={inputCls + " appearance-none pl-11 pr-8"}
                       required
                     >
@@ -805,6 +865,18 @@ export function LogContactModal({
                         type="button"
                         onClick={() => {
                           setProspects(p.value);
+                          // Owner rule (2026-12-31, blue box only): Negative
+                          // OR Declined hides Admit / Reschedule Visit —
+                          // reset BOTH the submitted move and the visit
+                          // button, or the hidden selection resurrects
+                          // via the visit-flow effect. The effect above
+                          // is the backstop.
+                          if (
+                            (p.value === "negative" || p.value === "declined") &&
+                            (visitMove === "admit" || visitMove === "reschedule")
+                          ) {
+                            setVisitMove("visited");
+                          }
                           if (!ALLOWED_MOVES[p.value].includes(move)) setMove("stay");
                         }}
                         className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold ${
@@ -831,7 +903,15 @@ export function LogContactModal({
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     {VISIT_MOVE_OPTIONS.filter(
-                      (opt) => canAdmit || opt.value !== "admit"
+                      (opt) =>
+                        (canAdmit || opt.value !== "admit") &&
+                        // Owner rule (2026-12-31, blue box only): Negative
+                        // and Declined prospects see Visited only — Admit
+                        // and Reschedule Visit are hidden (not disabled).
+                        // Positive and Maybe see all three. The amber-box
+                        // Declined → Lost flow is separate and untouched.
+                        ((prospects !== "negative" && prospects !== "declined") ||
+                          opt.value === "visited")
                     ).map((opt) => {
                       const selected = visitMove === opt.value;
                       return (
@@ -880,6 +960,87 @@ export function LogContactModal({
                         </select>
                         <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">▾</span>
                       </div>
+                      {/* Booking under the admission fee (owner, 2026-12-31).
+                          Shown once a policy is picked. Main Policy shows
+                          its fee (৳12,500) and caps the amount at it; the
+                          other policies have no known fee, so the fee is
+                          shown as not set and the amount is recorded in
+                          the contact note only (see actions.ts). The
+                          Submit button submits this same form — admission
+                          + booking together; the footer Save does the
+                          same. Booking is MANDATORY on Admit (owner,
+                          2026-12-31): an empty amount is rejected in the
+                          UI (required + custom message) and server-side. */}
+                      {admissionPolicy && (
+                        <div className="mt-4 border-t border-dashed border-sky-300 pt-4">
+                          <span className={labelCls}>Booking</span>
+                          {ADMISSION_FEES[admissionPolicy] !== undefined ? (
+                            <p className="mt-1 text-sm text-slate-700">
+                              Admission fee:{" "}
+                              <span className="font-bold">
+                                ৳{ADMISSION_FEES[admissionPolicy].toLocaleString("en-US")}
+                              </span>
+                              <span className="text-slate-500"> — booking is under this fee.</span>
+                            </p>
+                          ) : (
+                            <p className="mt-1 text-sm text-amber-800">
+                              Admission fee:{" "}
+                              <span className="font-bold">Not set yet — to be confirmed.</span>
+                            </p>
+                          )}
+                          <div className="mt-3">
+                            <label className={labelCls} htmlFor="log-booking-amount">Booking amount (৳) *</label>
+                            <input
+                              id="log-booking-amount"
+                              type="number"
+                              name="booking_amount"
+                              min={1}
+                              max={ADMISSION_FEES[admissionPolicy]}
+                              value={bookingAmount}
+                              onChange={(e) => {
+                                e.currentTarget.setCustomValidity("");
+                                setBookingAmount(e.target.value);
+                              }}
+                              onInvalid={(e) => {
+                                if (e.currentTarget.validity.valueMissing) {
+                                  e.currentTarget.setCustomValidity(
+                                    "Booking amount is required to admit this student."
+                                  );
+                                } else {
+                                  e.currentTarget.setCustomValidity("");
+                                }
+                              }}
+                              required
+                              placeholder="e.g. 5000"
+                              className={inputCls}
+                            />
+                            {ADMISSION_FEES[admissionPolicy] !== undefined ? (
+                              <p className="mt-1 text-xs text-slate-500">
+                                Enter an amount up to the admission fee (৳
+                                {ADMISSION_FEES[admissionPolicy].toLocaleString("en-US")}).
+                                A booking amount is required to admit this student.
+                              </p>
+                            ) : (
+                              <p className="mt-1 text-xs text-slate-500">
+                                The amount is recorded in the contact note; the seat booking
+                                is created once the fee for this policy is confirmed.
+                                A booking amount is required to admit this student.
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={pending || academicBlocked}
+                            className={btnGreen + " mt-3 disabled:opacity-60"}
+                          >
+                            <Icon d={CHECK_D} className="h-4 w-4" />
+                            {pending ? "Saving..." : "Submit Booking"}
+                          </button>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Submits the admission together with this booking.
+                          </p>
+                        </div>
+                      )}
                     </div>
                   )}
                   {visitMove === "reschedule" && (

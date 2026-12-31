@@ -51,3 +51,15 @@ export function canSeeAllLeads(viewer: SessionUser): boolean {
 export function canWrite(viewer: SessionUser): boolean {
   return viewer.profile?.role !== "viewer";
 }
+
+/**
+ * Is the current user a Social Media Assistant? They may ONLY add leads
+ * (and submit social links) — they may not view or act on existing
+ * leads at all. canWrite() is true for them (they are not viewers), so
+ * every lead-path guard must check this role explicitly instead of
+ * relying on canWrite() alone. See canActOnLead in
+ * leads/[id]/actions.ts.
+ */
+export function isSocialMediaAssistant(viewer: SessionUser): boolean {
+  return viewer.profile?.role === "social_media_assistant";
+}

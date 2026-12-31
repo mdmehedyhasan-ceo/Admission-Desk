@@ -1,4 +1,4 @@
-export type Role = "super_admin" | "coordinator" | "officer" | "counselor" | "viewer";
+export type Role = "super_admin" | "coordinator" | "officer" | "counselor" | "viewer" | "social_media_assistant";
 
 export type LeadStage =
   | "new_lead"
